@@ -1,0 +1,14 @@
+// Polling kecil tanpa library: elemen [data-poll] diganti isinya tiap 4 detik.
+(function () {
+  function tick(el) {
+    fetch(el.dataset.poll, { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (html) {
+      var tmp = document.createElement("div"); tmp.innerHTML = html.trim();
+      var next = tmp.firstElementChild; if (!next) return;
+      if (el.dataset.reloadWhenDone && !next.dataset.poll) { location.reload(); return; }
+      el.replaceWith(next); if (next.dataset.poll) setTimeout(function () { tick(next); }, 4000);
+    }).catch(function () { setTimeout(function () { tick(el); }, 8000); });
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-poll]").forEach(function (el) { setTimeout(function () { tick(el); }, 4000); });
+  });
+})();

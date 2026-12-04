@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<!-- saved from url=(0036)https://soka.it-its.id/c/hybrid-2026 -->
+<html lang="id"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hybrid Task Scheduling 2026 · SOKA Judge</title>
+<meta name="theme-color" content="#132757">
+<link rel="preconnect" href="https://fonts.googleapis.com/"><link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin="">
+<link rel="stylesheet" href="./Soal SOKA_files/css2">
+<link rel="stylesheet" href="./Soal SOKA_files/style.css">
+<script src="./Soal SOKA_files/app.js.download" defer=""></script>
+</head>
+<body>
+
+<header class="top"><div class="in">
+  <a class="brand" href="https://soka.it-its.id/"><b>SOKA<span>·</span>Judge</b><small>Strategi Optimasi Komputasi Awan</small></a>
+  
+  <nav>
+    
+    
+    <a href="https://soka.it-its.id/c/hybrid-2026" class="on">Soal</a>
+    <a href="https://soka.it-its.id/c/hybrid-2026/submit" class="">Submit</a>
+    <a href="https://soka.it-its.id/c/hybrid-2026/submissions" class="">Submissions</a>
+    <a href="https://soka.it-its.id/c/hybrid-2026/queue" class="">Queue</a>
+    <a href="https://soka.it-its.id/c/hybrid-2026/leaderboard" class="">Leaderboard</a>
+    <a href="https://soka.it-its.id/c/hybrid-2026/compare" class="">Compare</a>
+    
+    
+    <a href="https://soka.it-its.id/#panduan" class="">Panduan</a>
+  </nav>
+  <div class="who">
+    <a href="https://soka.it-its.id/account"><span class="avatar">T</span>Theodorus Aaron Ugraha · C-4</a>
+    <form method="post" action="https://soka.it-its.id/logout" class="inline"><input type="hidden" name="csrf" value="f8CiACDMqYSLZ_1UJ--zeO35LCg_A4uF"><button class="link">Keluar</button></form>
+  </div>
+  
+</div></header>
+<main>
+
+
+<script src="./Soal SOKA_files/story.js.download" defer=""></script>
+
+<h1>Hybrid Task Scheduling 2026</h1>
+<p class="muted">Test run dibuka 29 Nov 2026 23:32 WIB · <b>Graded run dibuka 04 Des 2026 00:00 WIB</b> · <b>Ditutup otomatis 11 Des 2026 23:59 WIB</b></p>
+
+<section class="card story">
+  <h2>Cerita: pekan akhir semester di data center DPTSI ITS</h2>
+  <p>Kamu dan kelompokmu sedang magang di <b>DPTSI ITS</b> (Direktorat Pengembangan Teknologi dan Sistem Informasi),
+  unit yang mengelola <b>private cloud</b> kampus. Menjelang akhir semester, <b>Departemen Teknologi Informasi</b>
+  mengirim ratusan <b>job</b> ke cluster DPTSI pada waktu yang <b>bersamaan</b>: autograder tugas pemrograman,
+  training model riset dosen, rendering video perkuliahan, sampai simulasi tugas akhir mahasiswa.
+  Setiap job kita sebut satu <b>task</b>. Ada yang selesai dalam hitungan detik, ada juga yang butuh berjam-jam.</p>
+  <div data-scene="jobs"><svg viewBox="0 0 720 190" class="scene" role="img" aria-label="Job dari Departemen Teknologi Informasi mengalir ke antrean cluster DPTSI"><rect x="14" y="40" width="120" height="110" rx="8" class="bld"></rect><rect x="28" y="56" width="20" height="14" rx="2" class="win"></rect><rect x="62" y="56" width="20" height="14" rx="2" class="win"></rect><rect x="96" y="56" width="20" height="14" rx="2" class="win"></rect><rect x="28" y="84" width="20" height="14" rx="2" class="win"></rect><rect x="62" y="84" width="20" height="14" rx="2" class="win"></rect><rect x="96" y="84" width="20" height="14" rx="2" class="win"></rect><rect x="28" y="112" width="20" height="14" rx="2" class="win"></rect><rect x="62" y="112" width="20" height="14" rx="2" class="win"></rect><rect x="96" y="112" width="20" height="14" rx="2" class="win"></rect><text x="74" y="168" class="lbl b" text-anchor="middle">Departemen</text><text x="74" y="182" class="lbl" text-anchor="middle">Teknologi Informasi</text><rect x="560" y="30" width="146" height="130" rx="10" class="dc"></rect><rect x="574" y="44" width="118" height="18" rx="3" class="rack"></rect><circle cx="684" cy="53" r="3" class="led" style="animation-delay:0s"></circle><rect x="574" y="70" width="118" height="18" rx="3" class="rack"></rect><circle cx="684" cy="79" r="3" class="led" style="animation-delay:0.3s"></circle><rect x="574" y="96" width="118" height="18" rx="3" class="rack"></rect><circle cx="684" cy="105" r="3" class="led" style="animation-delay:0.6s"></circle><rect x="574" y="122" width="118" height="18" rx="3" class="rack"></rect><circle cx="684" cy="131" r="3" class="led" style="animation-delay:0.8999999999999999s"></circle><text x="633" y="178" class="lbl b" text-anchor="middle">Cluster DPTSI ITS</text><rect x="420" y="70" width="128" height="52" rx="8" class="queue"></rect><text x="484" y="62" class="lbl" text-anchor="middle">antrean job</text><g><rect x="572.0" y="104" width="44" height="16" rx="3" fill="#34d399" opacity="0.06787500000000357"></rect><rect x="556.1" y="76" width="44" height="16" rx="3" fill="#a78bfa" opacity="0.5973749999999924"></rect><rect x="496.0" y="90" width="44" height="16" rx="3" fill="#60a5fa" opacity="0.95"></rect><rect x="485.2" y="104" width="34" height="16" rx="3" fill="#f59e0b" opacity="0.95"></rect><rect x="465.3" y="76" width="34" height="16" rx="3" fill="#a78bfa" opacity="0.95"></rect><rect x="450.0" y="90" width="14" height="16" rx="3" fill="#f59e0b" opacity="0.95"></rect><rect x="425.5" y="104" width="14" height="16" rx="3" fill="#34d399" opacity="0.95"></rect><rect x="350.2" y="76" width="24" height="16" rx="3" fill="#f59e0b" opacity="0.95"></rect><rect x="277.3" y="90" width="44" height="16" rx="3" fill="#a78bfa" opacity="0.95"></rect><rect x="203.2" y="104" width="14" height="16" rx="3" fill="#f59e0b" opacity="0.95"></rect></g><g><rect x="150" y="10" width="12" height="12" rx="2" fill="#60a5fa"></rect><text x="167" y="20" class="lbl" text-anchor="start">autograder</text><rect x="262" y="10" width="12" height="12" rx="2" fill="#a78bfa"></rect><text x="279" y="20" class="lbl" text-anchor="start">training model</text><rect x="396" y="10" width="12" height="12" rx="2" fill="#f59e0b"></rect><text x="413" y="20" class="lbl" text-anchor="start">rendering video</text><rect x="536" y="10" width="12" height="12" rx="2" fill="#34d399"></rect><text x="553" y="20" class="lbl" text-anchor="start">simulasi TA</text></g></svg></div>
+
+  <p>DPTSI menyediakan beberapa jenis <b>virtual machine (VM)</b>:</p>
+  <ul>
+    <li><b>SMALL</b>: tarif paling murah, tetapi paling lambat.</li>
+    <li><b>MEDIUM</b>: dua kali lebih cepat, tarifnya sedikit lebih mahal.</li>
+    <li><b>LARGE</b> dan <b>XLARGE</b>: punya <b>2 core</b>, jadi bisa menjalankan dua task sekaligus. XLARGE paling cepat, tetapi tarifnya paling mahal.</li>
+  </ul>
+  <p>Tarif VM ditagihkan DPTSI ke departemen (<i>chargeback</i>). Setiap VM menjalankan task <b>satu per satu sesuai antrean</b>
+  (VM 2 core: dua antrean berjalan bersamaan). Task yang sudah mulai tidak bisa dihentikan di tengah jalan (<i>non-preemptive</i>).</p>
+  <div data-scene="vms"><svg viewBox="0 0 720 272" class="scene" role="img" aria-label="Empat tipe VM mengerjakan task yang sama dengan kecepatan dan tarif berbeda"><text x="14" y="18" class="lbl b" text-anchor="start">Task berukuran sama dijalankan di setiap VM.</text><text x="14" y="33" class="lbl" text-anchor="start">Selama SMALL menyelesaikan 1 task: berapa task selesai di VM lain, dan berapa tagihannya?</text><rect x="10" y="42" width="700" height="34" rx="8" class="vmrow"></rect><text x="22" y="60" class="lbl b" text-anchor="start">SMALL</text><text x="22" y="73" class="lbl s" text-anchor="start">1 core · 1× cepat</text><rect x="140" y="52" width="370" height="16" rx="4" class="track"></rect><rect x="140" y="52" width="0" height="16" rx="4" fill="#60a5fa"></rect><text x="524" y="60" class="lbl mono" text-anchor="start">cost 0.00</text><text x="524" y="73" class="lbl s" text-anchor="start">task selesai 0</text><rect x="10" y="82" width="700" height="34" rx="8" class="vmrow"></rect><text x="22" y="100" class="lbl b" text-anchor="start">MEDIUM</text><text x="22" y="113" class="lbl s" text-anchor="start">1 core · 2× cepat</text><rect x="140" y="92" width="370" height="16" rx="4" class="track"></rect><rect x="140" y="92" width="0" height="16" rx="4" fill="#60a5fa"></rect><text x="524" y="100" class="lbl mono" text-anchor="start">cost 0.00</text><text x="524" y="113" class="lbl s" text-anchor="start">task selesai 0</text><rect x="10" y="122" width="700" height="64" rx="8" class="vmrow"></rect><text x="22" y="140" class="lbl b" text-anchor="start">LARGE</text><text x="22" y="153" class="lbl s" text-anchor="start">2 core · 2× cepat</text><rect x="140" y="132" width="370" height="16" rx="4" class="track"></rect><rect x="140" y="132" width="0" height="16" rx="4" fill="#60a5fa"></rect><rect x="140" y="162" width="370" height="16" rx="4" class="track"></rect><rect x="140" y="162" width="0" height="16" rx="4" fill="#a78bfa"></rect><text x="524" y="140" class="lbl mono" text-anchor="start">cost 0.00</text><text x="524" y="153" class="lbl s" text-anchor="start">task selesai 0</text><rect x="10" y="192" width="700" height="64" rx="8" class="vmrow"></rect><text x="22" y="210" class="lbl b" text-anchor="start">XLARGE</text><text x="22" y="223" class="lbl s" text-anchor="start">2 core · 4× cepat</text><rect x="140" y="202" width="370" height="16" rx="4" class="track"></rect><rect x="140" y="202" width="0" height="16" rx="4" fill="#60a5fa"></rect><rect x="140" y="232" width="370" height="16" rx="4" class="track"></rect><rect x="140" y="232" width="0" height="16" rx="4" fill="#a78bfa"></rect><text x="524" y="210" class="lbl mono" text-anchor="start">cost 0.00</text><text x="524" y="223" class="lbl s" text-anchor="start">task selesai 0</text></svg></div>
+
+  <h3>Tugasmu: membuat schedule</h3>
+  <p>Untuk setiap task, tentukan dua hal:</p>
+  <ol>
+    <li><b>Dijalankan di VM mana?</b> (<code>assign</code>)</li>
+    <li><b>Urutan ke berapa di antrean VM itu?</b> (<code>prio</code>)</li>
+  </ol>
+
+  <h3>Kepala DPTSI menilai schedule-mu dari empat hal</h3>
+  <table class="simple">
+    <tbody><tr><td>⏱️ <b>Makespan</b></td><td>Waktu sampai task <i>terakhir</i> selesai. Makin singkat makin baik.</td><td>35%</td></tr>
+    <tr><td>💰 <b>Cost</b></td><td>Total tagihan pemakaian VM yang harus dibayar departemen.</td><td>25%</td></tr>
+    <tr><td>⚖️ <b>Load balance</b></td><td>Jangan sampai satu VM kewalahan sementara VM lain menganggur.</td><td>10%</td></tr>
+    <tr><td>🤝 <b>SLA</b></td><td>Setiap task punya <b>deadline</b>, misalnya nilai autograder harus keluar sebelum batas input nilai. Makin sedikit task yang terlambat, dan makin kecil keterlambatannya, makin baik.</td><td>30%</td></tr>
+  </tbody></table>
+  <p>Keempatnya digabung menjadi satu angka <b>fitness</b>: <b>makin kecil, makin bagus</b>.
+  Di beberapa instance, departemen juga memberi <b>cost cap</b> (batas anggaran). Melewatinya dikenai <b>penalty</b> yang menambah fitness.</p>
+
+  <h3>Masalahnya: durasi task tidak diketahui pasti</h3>
+  <p>Saat mengirim job, dosen dan mahasiswa hanya mengisi <b>estimasi</b> durasinya (seperti <i>requested walltime</i> di HPC),
+  dan estimasi itu sering meleset. Kebanyakan orang melebih-lebihkan, apalagi untuk job yang ternyata pendek.
+  Durasi <b>aktual</b> hanya diketahui oleh <b>evaluator</b> milik DPTSI, yaitu simulator (<i>digital twin</i>) cluster.</p>
+  <div data-scene="estimate"><svg viewBox="0 0 720 220" class="scene" role="img" aria-label="Perbandingan estimasi durasi dan durasi aktual enam task"><text x="14" y="20" class="lbl" text-anchor="start">garis putus-putus = estimasi pengirim job · batang = durasi aktual (hanya evaluator yang tahu)</text><text x="14" y="49" class="lbl" text-anchor="start">autograder</text><rect x="140" y="36" width="120" height="18" rx="4" class="est"></rect><rect x="140" y="38" width="0" height="14" rx="3" fill="#60a5fa"></rect><text x="268" y="50" class="lbl mono" text-anchor="start"></text><text x="14" y="79" class="lbl" text-anchor="start">training model</text><rect x="140" y="66" width="360" height="18" rx="4" class="est"></rect><rect x="140" y="68" width="0" height="14" rx="3" fill="#a78bfa"></rect><text x="598" y="80" class="lbl mono" text-anchor="start"></text><text x="14" y="109" class="lbl" text-anchor="start">rendering video</text><rect x="140" y="96" width="240" height="18" rx="4" class="est"></rect><rect x="140" y="98" width="0" height="14" rx="3" fill="#f59e0b"></rect><text x="388" y="110" class="lbl mono" text-anchor="start"></text><text x="14" y="139" class="lbl" text-anchor="start">simulasi TA</text><rect x="140" y="126" width="300" height="18" rx="4" class="est"></rect><rect x="140" y="128" width="0" height="14" rx="3" fill="#34d399"></rect><text x="448" y="140" class="lbl mono" text-anchor="start"></text><text x="14" y="169" class="lbl" text-anchor="start">autograder</text><rect x="140" y="156" width="90" height="18" rx="4" class="est"></rect><rect x="140" y="158" width="0" height="14" rx="3" fill="#60a5fa"></rect><text x="238" y="170" class="lbl mono" text-anchor="start"></text><text x="14" y="199" class="lbl" text-anchor="start">rendering video</text><rect x="140" y="186" width="180" height="18" rx="4" class="est"></rect><rect x="140" y="188" width="0" height="14" rx="3" fill="#f59e0b"></rect><text x="424" y="200" class="lbl mono" text-anchor="start"></text></svg></div>
+
+  <p>Kamu boleh mengirim schedule ke evaluator, dan ia menjawab fitness yang <b>sesungguhnya</b>.
+  Tetapi setiap evaluasi menghabiskan <b>1 FE</b> (<i>function evaluation</i>) dari <b>evaluation budget</b>-mu, dan budget itu <b>terbatas</b>.
+  Contohnya, untuk 300 task kamu hanya punya 1.500 FE (tier <i>tight</i>) atau 6.000 FE (tier <i>normal</i>).</p>
+
+  <p>Kamu juga punya <b>surrogate</b> sendiri (<code>problem.surrogate</code>): fungsi yang menghitung fitness dari estimasi.
+  Surrogate <b>gratis</b> dipakai sepuasnya, tetapi hasilnya hanya perkiraan.</p>
+  <div data-scene="puzzle"><div class="puzzle"><p class="lbl"><b>Coba sendiri.</b> Klik task untuk memindahkannya antara VM <b>SMALL</b> dan <b>MEDIUM</b> (urutan di tiap VM = EDD). <i>Fitness</i> mainan = makespan + 5 × task terlambat. Angka <b>surrogate</b> gratis dan langsung berubah; tombol <b>Evaluate</b> memberi fitness aktual tetapi menghabiskan 1 FE.</p><div class="chips"><button class="chip" style="border-color: rgb(96, 165, 250);"><b>T1</b> autograder<br><span>estimasi 4 · deadline 4</span><br><span class="vm">→ SMALL</span></button><button class="chip" style="border-color: rgb(167, 139, 250);"><b>T2</b> training model<br><span>estimasi 10 · deadline 16</span><br><span class="vm">→ MEDIUM</span></button><button class="chip" style="border-color: rgb(245, 158, 11);"><b>T3</b> rendering video<br><span>estimasi 6 · deadline 7</span><br><span class="vm">→ SMALL</span></button><button class="chip" style="border-color: rgb(52, 211, 153);"><b>T4</b> simulasi TA<br><span>estimasi 8 · deadline 12</span><br><span class="vm">→ MEDIUM</span></button><button class="chip" style="border-color: rgb(96, 165, 250);"><b>T5</b> autograder<br><span>estimasi 3 · deadline 3</span><br><span class="vm">→ SMALL</span></button><button class="chip" style="border-color: rgb(245, 158, 11);"><b>T6</b> rendering video<br><span>estimasi 5 · deadline 13</span><br><span class="vm">→ MEDIUM</span></button></div><div class="pgrid"><div><div class="ptitle">Menurut surrogate (estimasi)</div><div class="gantt g-est"><svg viewBox="0 0 420 92" class="scene small"><text x="4" y="26" class="lbl b" text-anchor="start">SMALL</text><text x="4" y="60" class="lbl b" text-anchor="start">MEDIUM</text><line x1="74" x2="74" y1="8" y2="78" class="grid"></line><text x="74" y="90" class="lbl s" text-anchor="middle">0</text><line x1="130" x2="130" y1="8" y2="78" class="grid"></line><text x="130" y="90" class="lbl s" text-anchor="middle">4</text><line x1="186" x2="186" y1="8" y2="78" class="grid"></line><text x="186" y="90" class="lbl s" text-anchor="middle">8</text><line x1="242" x2="242" y1="8" y2="78" class="grid"></line><text x="242" y="90" class="lbl s" text-anchor="middle">12</text><line x1="298" x2="298" y1="8" y2="78" class="grid"></line><text x="298" y="90" class="lbl s" text-anchor="middle">16</text><line x1="354" x2="354" y1="8" y2="78" class="grid"></line><text x="354" y="90" class="lbl s" text-anchor="middle">20</text><line x1="410" x2="410" y1="8" y2="78" class="grid"></line><text x="410" y="90" class="lbl s" text-anchor="middle">24</text><rect x="116" y="12" width="56" height="22" rx="3" fill="#60a5fa" stroke="#dc2626" stroke-width="2.5"></rect><text x="144" y="27" class="lbl s" text-anchor="middle">T1</text><line x1="130" x2="130" y1="9" y2="37" class="dl late"></line><rect x="165" y="46" width="70" height="22" rx="3" fill="#a78bfa" stroke="none" stroke-width="0"></rect><text x="200" y="61" class="lbl s" text-anchor="middle">T2</text><line x1="298" x2="298" y1="43" y2="71" class="dl"></line><rect x="172" y="12" width="84" height="22" rx="3" fill="#f59e0b" stroke="#dc2626" stroke-width="2.5"></rect><text x="214" y="27" class="lbl s" text-anchor="middle">T3</text><line x1="172" x2="172" y1="9" y2="37" class="dl late"></line><rect x="74" y="46" width="56" height="22" rx="3" fill="#34d399" stroke="none" stroke-width="0"></rect><text x="102" y="61" class="lbl s" text-anchor="middle">T4</text><line x1="242" x2="242" y1="43" y2="71" class="dl"></line><rect x="74" y="12" width="42" height="22" rx="3" fill="#60a5fa" stroke="none" stroke-width="0"></rect><text x="95" y="27" class="lbl s" text-anchor="middle">T5</text><line x1="116" x2="116" y1="9" y2="37" class="dl"></line><rect x="130" y="46" width="35" height="22" rx="3" fill="#f59e0b" stroke="none" stroke-width="0"></rect><text x="147.5" y="61" class="lbl s" text-anchor="middle">T6</text><line x1="256" x2="256" y1="43" y2="71" class="dl"></line></svg><div class="lbl mono">makespan 13.0 · terlambat 2 · fitness 23.0</div></div></div><div><div class="ptitle">Hasil evaluator (aktual)</div><div class="gantt g-act"><p class="muted">Belum dievaluasi.</p></div></div></div><div class="pbar"><button class="primary ev">Evaluate (1 FE)</button><span class="meter">evaluation budget: <span class="fe on">●</span><span class="fe on">●</span><span class="fe on">●</span><span class="fe on">●</span><span class="fe on">●</span> (5 FE)</span><span class="sur">surrogate: <b>23.0</b></span><span class="best"></span><button class="reset">Ulangi</button></div><ol class="hist"></ol></div></div>
+
+  <p class="callout">💡 <b>Inti tantangannya:</b> gunakan evaluation budget dengan cerdas. Algoritma yang rumit tetapi boros FE
+  belum tentu menang melawan ide sederhana yang terarah. Contohnya: mulai dari heuristik yang bagus, saring banyak kandidat
+  dengan surrogate, lalu hanya kandidat terbaik yang dikirim ke evaluator.</p>
+</section>
+
+<section class="card">
+  <h2>Capaian pembelajaran (CPMK) yang dilatih</h2>
+  <p>Tantangan ini melatih tiga CPMK mata kuliah. Di contest ini bobot terbesar ada di <b>CPMK-3</b>,
+  yaitu kemampuan mengoptimasi schedule dengan metode heuristik, metaheuristik, dan hybrid.</p>
+  <table>
+    <thead><tr><th>Kode</th><th>Deskripsi CPMK</th><th>Dalam cerita ini artinya…</th><th>Diukur dari</th><th>Bobot di contest</th></tr></thead>
+    <tbody><tr>
+      <td><b>CPMK-1</b></td>
+      <td>Mahasiswa mampu mendefinisikan metrik optimasi dan batasan untuk penjadwalan tugas komputasi awan<br><i class="muted">Students are able to define optimization and constraints metrics for cloud task scheduling</i></td>
+      <td>Schedule-mu memenuhi SLA ke Departemen Teknologi Informasi: sedikit task yang melewati deadline, tidak melewati cost cap, dan setiap task ditaruh di VM yang RAM-nya cukup.</td>
+      <td><b>Compliance (K)</b><br><span class="muted">Violation (SLA + penalty) dibanding anchor: schedule paling patuh yang diketahui → 100, best heuristic → 50, random → 0.</span></td>
+      <td><b>15%</b></td></tr><tr>
+      <td><b>CPMK-2</b></td>
+      <td>Mahasiswa mampu menggunakan simulator untuk melakukan simulasi algoritma optimasi pada komputasi awan<br><i class="muted">Students are able to use a simulator to simulate optimization algorithms in cloud computing</i></td>
+      <td>Kamu memakai evaluator (simulator digital twin cluster DPTSI) dan evaluation budget dengan cerdas: sudah mendapat schedule bagus ketika FE baru terpakai sedikit. Hasil Graded diverifikasi ulang dengan CloudSim Plus.</td>
+      <td><b>Efficiency (E)</b><br><span class="muted">Rata-rata Quality schedule terbaikmu saat evaluation budget terpakai 10%, 25%, dan 50%.</span></td>
+      <td><b>15%</b></td></tr><tr>
+      <td><b>CPMK-3</b></td>
+      <td>Mahasiswa mampu melakukan optimasi penjadwalan tugas pada komputasi awan dengan menggunakan metode heuristik, metaheuristik, dan hibrid<br><i class="muted">Students are able to optimize task scheduling in cloud computing using heuristic, metaheuristic, and hybrid methods</i></td>
+      <td>Algoritmamu (heuristic, metaheuristic, atau hybrid) menghasilkan schedule dengan fitness bagus untuk cluster DPTSI, dan tetap bagus di setiap random seed, bukan cuma kebetulan.</td>
+      <td><b>Quality (Q) + Consistency (S)</b><br><span class="muted">Q: fitness akhir dibanding anchor (random 10, best heuristic 50, GA 80, BKS 100). S: seberapa mirip hasil antar-seed.</span></td>
+      <td><b>70%</b></td></tr></tbody>
+  </table>
+  <p class="muted">Bobot mata kuliah secara keseluruhan: CPMK-1 20%, CPMK-2 35%, CPMK-3 45%. CPMK-1 dan CPMK-2 juga dinilai lewat laporan, demo, dan ujian.</p>
+</section>
+
+<div class="grid2">
+<section class="card">
+  <h2>Bagaimana nilaimu dihitung</h2>
+  <p>Programmu dijalankan pada <b>9 hidden instance</b>, masing-masing <b>3 kali</b> dengan <b>random seed</b> yang berbeda.
+  Hasilnya dibandingkan dengan empat <b>anchor</b> yang sudah disiapkan dosen:</p>
+  <table class="simple">
+    <tbody><tr><td>🎲 Setara schedule <b>random</b></td><td>≈ 10</td></tr>
+    <tr><td>📏 Setara <b>best heuristic</b> (Max-Min + urutan EDD)</td><td>50</td></tr>
+    <tr><td>🧬 Setara <b>Genetic Algorithm (GA)</b> standar dengan budget yang sama</td><td>80</td></tr>
+    <tr><td>🏆 Menyamai <b>best known solution (BKS)</b> dari dosen</td><td>100</td></tr>
+  </tbody></table>
+  <p>Nilai di antara anchor dihitung secara proporsional (interpolasi linear). Nilai akhirmu gabungan empat komponen:</p>
+  <ul>
+    <li><b>Quality, Q (60%)</b>: seberapa bagus fitness schedule akhirmu dibanding anchor. <span class="muted">→ CPMK-3</span></li>
+    <li><b>Consistency, S (10%)</b>: hasilmu tetap bagus di setiap random seed, bukan cuma kebetulan. <span class="muted">→ CPMK-3</span></li>
+    <li><b>Efficiency, E (15%)</b>: seberapa bagus hasilmu saat evaluation budget baru terpakai 10%, 25%, dan 50%. <span class="muted">→ CPMK-2</span></li>
+    <li><b>Compliance, K (15%)</b>: seberapa baik schedule-mu memenuhi deadline dan cost cap. Setara best heuristic = 50, setara schedule paling patuh yang diketahui = 100. <span class="muted">→ CPMK-1</span></li>
+  </ul>
+  <p class="muted">Tips: anchor untuk public instance ditampilkan di tabel bawah, jadi kamu bisa mengukur diri sebelum submit Graded.</p>
+</section>
+
+<section class="card">
+  <h2>Kebijakan penggunaan AI</h2>
+  <p>Kamu <strong>boleh</strong> memakai AI (ChatGPT, Gemini, Copilot, dll.) untuk memahami konsep, mencari bug, atau
+  membantu menulis sebagian kode, <strong>asal dinyatakan dengan jujur</strong>. Yang dinilai adalah pemahamanmu, bukan siapa yang mengetik.</p>
+  <ol>
+    <li><strong>Strategy card wajib</strong> untuk setiap Graded run: ide algoritma, cara memakai evaluation budget dan
+      surrogate, cara menangani deadline/cost cap/RAM, serta <strong>deklarasi AI</strong> (tidak memakai / konsep / debug / menulis kode).</li>
+    <li><strong>Ujian lisan.</strong> Dosen mendapat pertanyaan yang dibuat otomatis dari <em>kode, trace run, dan
+      Strategy card kelompokmu sendiri</em>, misalnya “baris 41 memanggil evaluator, berapa FE yang dipakai?” atau “kenapa
+      Quality-mu terendah di instance SDSC tight?”. Setiap anggota kelompok bisa ditanya.</li>
+    <li><strong>Pemeriksa kemiripan.</strong> Kode dibandingkan antar-kelompok dan dengan jawaban yang dosen minta dari
+      beberapa chatbot AI memakai teks soal ini. Mengganti nama variabel atau menambah komentar tidak mengubah hasilnya.</li>
+    <li><strong>Konsekuensi.</strong> Memakai AI dan menyatakannya: tidak apa-apa. Kode yang tidak bisa kamu jelaskan
+      saat ujian lisan, atau deklarasi yang tidak sesuai, dapat membuat nilai submission itu dibatalkan.</li>
+  </ol>
+  <p class="muted">Tips: jawaban AI “tinggal tempel” biasanya menghabiskan evaluation budget untuk GA/PSO besar
+  dan mengabaikan selisih estimasi vs aktual. Coba lagi mini-puzzle di atas: strategi yang bagus lahir dari memahami
+  kapan surrogate bisa dipercaya.</p>
+</section>
+
+<section class="card">
+  <h2>Quick start (5 langkah)</h2>
+  <ol>
+    <li>Unduh <a class="button" href="https://soka.it-its.id/downloads/soka-kit.zip">soka-kit.zip</a>. Isinya SDK, contoh program, local judge, dan public instance.</li>
+    <li>Tulis program Python yang memakai <code>soka_sdk</code>. Mulailah dari contoh <code>examples/local_search.py</code>.</li>
+    <li>Uji di laptop: <code>python judge.py run program.py --instance instances/P-G-T.json</code></li>
+    <li>Di halaman <a href="https://soka.it-its.id/c/hybrid-2026/submit">Submit</a>, pilih <b>Test run</b> untuk mencoba di server (log ditampilkan).</li>
+    <li>Kalau sudah yakin, kirim sebagai <b>Graded</b>, lalu tandai submission terbaikmu sebagai <b>final</b>.</li>
+  </ol>
+  <h3>Aturan</h3>
+  <ul>
+    <li>Satu berkas <code>.py</code> per submission. Tulis log ke stderr (<code>print(..., file=sys.stderr)</code>), bukan ke stdout.</li>
+    <li>Setiap schedule yang dikirim ke evaluator menghabiskan 1 FE, termasuk schedule yang sama dikirim dua kali.</li>
+    <li>Kalau CPU time limit atau evaluation budget habis, schedule terbaik yang pernah kamu evaluasi yang dipakai.</li>
+    <li>Kuota: 10 submission Graded per hari per kelompok, satu yang berjalan dalam satu waktu. Test run maksimal 1 per 2 menit.</li>
+    <li>Nilai kelompok = submission yang ditandai <b>final</b>. Kalau tidak ada yang ditandai, dipakai nilai tertinggi.</li>
+  </ul>
+</section>
+</div>
+
+<section class="card">
+  <h2>Public instance (untuk latihan, boleh diunduh)</h2>
+  <table>
+    <thead><tr><th>Kode</th><th>Dataset</th><th>Task</th><th>VM</th><th>Evaluation budget</th><th>CPU time limit</th><th>🎲 random (10)</th><th>📏 heuristic (50)</th><th>🧬 GA (80)</th><th>🏆 BKS (100)</th><th></th></tr></thead>
+    <tbody><tr>
+      <td><b>P-G-N</b></td><td>GoCJ (pola job ala Google)</td>
+      <td>600</td><td>40</td>
+      <td>12,000 FE (normal)</td><td>25 s</td>
+      <td>2.917</td><td>1.299</td><td>1.168</td><td>1.095</td>
+      <td><a href="https://soka.it-its.id/downloads/instances/P-G-N.json">unduh</a></td></tr><tr>
+      <td><b>P-G-T</b></td><td>GoCJ (pola job ala Google)</td>
+      <td>300</td><td>20</td>
+      <td>1,500 FE (tight)</td><td>15 s</td>
+      <td>2.704</td><td>1.258</td><td>1.159</td><td>1.069</td>
+      <td><a href="https://soka.it-its.id/downloads/instances/P-G-T.json">unduh</a></td></tr><tr>
+      <td><b>P-R-N</b></td><td>Synthetic</td>
+      <td>800</td><td>52</td>
+      <td>16,000 FE (normal)</td><td>40 s</td>
+      <td>1.741</td><td>1.087</td><td>0.962</td><td>0.881</td>
+      <td><a href="https://soka.it-its.id/downloads/instances/P-R-N.json">unduh</a></td></tr><tr>
+      <td><b>P-R-T</b></td><td>Synthetic</td>
+      <td>500</td><td>32</td>
+      <td>2,500 FE (tight)</td><td>25 s</td>
+      <td>4.212</td><td>1.471</td><td>1.443</td><td>1.403</td>
+      <td><a href="https://soka.it-its.id/downloads/instances/P-R-T.json">unduh</a></td></tr><tr>
+      <td><b>P-S-N</b></td><td>SDSC (log superkomputer nyata)</td>
+      <td>600</td><td>40</td>
+      <td>12,000 FE (normal)</td><td>25 s</td>
+      <td>4.306</td><td>1.625</td><td>1.520</td><td>1.431</td>
+      <td><a href="https://soka.it-its.id/downloads/instances/P-S-N.json">unduh</a></td></tr><tr>
+      <td><b>P-S-T</b></td><td>SDSC (log superkomputer nyata)</td>
+      <td>300</td><td>20</td>
+      <td>1,500 FE (tight)</td><td>15 s</td>
+      <td>3.649</td><td>1.549</td><td>1.523</td><td>1.429</td>
+      <td><a href="https://soka.it-its.id/downloads/instances/P-S-T.json">unduh</a></td></tr></tbody>
+  </table>
+  <p class="muted">Angka anchor adalah <b>fitness</b> (makin kecil makin bagus). Contoh: kalau fitness programmu di P-G-T sama dengan kolom 🧬, Quality-mu di instance itu bernilai 80.</p>
+
+  <h3>Hidden instance (untuk penilaian)</h3>
+  <p>Mirip public instance, tetapi dengan data yang belum pernah kamu lihat.</p>
+  <table><thead><tr><th>Kode</th><th>Dataset</th><th>Task</th><th>VM</th><th>Evaluation budget</th></tr></thead>
+  <tbody><tr><td>H-G1</td><td>GoCJ (pola job ala Google)</td><td>300</td><td>20</td><td>1,500 FE (tight)</td></tr><tr><td>H-G2</td><td>GoCJ (pola job ala Google)</td><td>600</td><td>40</td><td>12,000 FE (normal)</td></tr><tr><td>H-G3</td><td>GoCJ (pola job ala Google)</td><td>1000</td><td>64</td><td>20,000 FE (normal)</td></tr><tr><td>H-R1</td><td>Synthetic</td><td>500</td><td>32</td><td>2,500 FE (tight)</td></tr><tr><td>H-R2</td><td>Synthetic</td><td>800</td><td>52</td><td>16,000 FE (normal)</td></tr><tr><td>H-R3</td><td>Synthetic</td><td>1000</td><td>64</td><td>5,000 FE (tight)</td></tr><tr><td>H-S1</td><td>SDSC (log superkomputer nyata)</td><td>300</td><td>20</td><td>6,000 FE (normal)</td></tr><tr><td>H-S2</td><td>SDSC (log superkomputer nyata)</td><td>600</td><td>40</td><td>3,000 FE (tight)</td></tr><tr><td>H-S3</td><td>SDSC (log superkomputer nyata)</td><td>1000</td><td>64</td><td>20,000 FE (normal)</td></tr></tbody></table>
+</section>
+
+<details class="card">
+  <summary>Detail teknis (rumus lengkap)</summary>
+  <pre>fitness = 0.35·M/M_LB + 0.25·C/C_LB + 0.1·DI + 0.3·SLA + 3.0·penalty
+M       = makespan (waktu task terakhir selesai)     M_LB, C_LB = konstanta normalisasi di berkas instance
+C       = Σ execution time × tarif VM                 DI = degree of imbalance = (beban VM terberat − teringan) / rata-rata
+SLA     = rata-rata tardiness / M_LB + porsi task yang terlambat (&gt; deadline + 0,05 s)
+penalty = (cost − cost cap) / cost cap, bila melewati cost cap</pre>
+  <ul>
+    <li>Kirim <code>assign[i]</code> (indeks VM untuk task i) dan <code>prio[i]</code> (prioritas; angka kecil dijalankan lebih dulu di VM itu).</li>
+    <li>Beberapa instance punya constraint memori: task hanya boleh di VM yang RAM-nya cukup (<code>problem.eligible_vms(i)</code>).</li>
+    <li>Fitness dari evaluator dibulatkan 4 angka penting. Hasil Graded diverifikasi ulang dengan CloudSim Plus.</li>
+    <li>Nilai = 0,60·Q + 0,10·S + 0,15·E + 0,15·K. Consistency diukur dari koefisien variasi fitness antar-seed (≤ 0,5% → 100, ≥ 5% → 0).</li>
+    <li>Compliance memakai violation = SLA + 3.0·penalty, dibanding tiga anchor: paling patuh yang diketahui → 100, best heuristic → 50, random → 0.</li>
+  </ul>
+</details>
+
+</main>
+<footer class="site">
+  <div class="in">
+    <div>
+      <h4>SOKA Judge</h4>
+      <p>Online judge mata kuliah Strategi Optimasi Komputasi Awan, Departemen Teknologi Informasi,
+      Institut Teknologi Sepuluh Nopember. Algoritma dinilai otomatis di simulator cluster DPTSI dan diverifikasi
+      dengan CloudSim Plus.</p>
+    </div>
+    <div>
+      <h4>Tautan</h4>
+      <ul>
+        <li><a href="https://soka.it-its.id/#panduan">Panduan</a></li>
+        <li><a href="https://soka.it-its.id/contests">Soal &amp; submit</a></li>
+        <li><a href="https://www.its.ac.id/it/" rel="noopener" target="_blank">Departemen Teknologi Informasi</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Bantuan</h4>
+      <ul>
+        <li>Akun &amp; kata sandi: hubungi dosen</li>
+        <li>Semua waktu dalam WIB (UTC+7)</li>
+      </ul>
+    </div>
+  </div>
+  <div class="bottom"><span>© 2026 Departemen Teknologi Informasi ITS</span><span>SOKA Judge · semua waktu dalam WIB (UTC+7)</span></div>
+</footer>
+<script type="module" src="./Soal SOKA_files/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon="{&quot;version&quot;:&quot;2024.11.0&quot;,&quot;token&quot;:&quot;991f366399a84c0cb9ce33dd798bfb6c&quot;,&quot;r&quot;:1,&quot;spa&quot;:2}" crossorigin="anonymous"></script>
+
+</body></html>

@@ -1,0 +1,308 @@
+// Animasi pendukung cerita "pekan akhir semester di data center DPTSI ITS".
+// Tanpa library: SVG + requestAnimationFrame. Animasi mulai saat terlihat; hormati prefers-reduced-motion.
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var KIND = {
+    autograder: { color: "#60a5fa", label: "autograder" },
+    training: { color: "#a78bfa", label: "training model" },
+    rendering: { color: "#f59e0b", label: "rendering video" },
+    simulasi: { color: "#34d399", label: "simulasi TA" },
+  };
+  var KINDS = Object.keys(KIND);
+
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function text(parent, x, y, s, cls, anchor) {
+    var t = el("text", { x: x, y: y, class: cls || "lbl", "text-anchor": anchor || "start" }, parent);
+    t.textContent = s;
+    return t;
+  }
+  function onVisible(node, start) {
+    if (!("IntersectionObserver" in window)) return start();
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { io.disconnect(); start(); } });
+    }, { threshold: 0.25 });
+    io.observe(node);
+  }
+  function rng(seed) { // LCG kecil agar animasi selalu sama
+    var s = seed >>> 0;
+    return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  }
+
+  // ------------------------------------------------------------------ Scene 1: job masuk
+  function sceneJobs(host) {
+    var W = 720, H = 190;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "scene", role: "img",
+      "aria-label": "Job dari Departemen Teknologi Informasi mengalir ke antrean cluster DPTSI" }, host);
+    // gedung departemen
+    el("rect", { x: 14, y: 40, width: 120, height: 110, rx: 8, class: "bld" }, svg);
+    for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++)
+      el("rect", { x: 28 + c * 34, y: 56 + r * 28, width: 20, height: 14, rx: 2, class: "win" }, svg);
+    text(svg, 74, 168, "Departemen", "lbl b", "middle");
+    text(svg, 74, 182, "Teknologi Informasi", "lbl", "middle");
+    // DPTSI cluster
+    el("rect", { x: 560, y: 30, width: 146, height: 130, rx: 10, class: "dc" }, svg);
+    for (var i = 0; i < 4; i++) {
+      el("rect", { x: 574, y: 44 + i * 26, width: 118, height: 18, rx: 3, class: "rack" }, svg);
+      el("circle", { cx: 684, cy: 53 + i * 26, r: 3, class: "led", style: "animation-delay:" + (i * 0.3) + "s" }, svg);
+    }
+    text(svg, 633, 178, "Cluster DPTSI ITS", "lbl b", "middle");
+    // antrean
+    el("rect", { x: 420, y: 70, width: 128, height: 52, rx: 8, class: "queue" }, svg);
+    text(svg, 484, 62, "antrean job", "lbl", "middle");
+    var layer = el("g", {}, svg);
+    var legend = el("g", {}, svg);
+    var LX = [150, 262, 396, 536];
+    KINDS.forEach(function (k, j) {
+      el("rect", { x: LX[j], y: 10, width: 12, height: 12, rx: 2, fill: KIND[k].color }, legend);
+      text(legend, LX[j] + 17, 20, KIND[k].label, "lbl");
+    });
+    var rand = rng(7), jobs = [], t0 = null, spawned = 0;
+    function spawn(now) {
+      var k = KINDS[Math.floor(rand() * KINDS.length)];
+      var w = 14 + Math.floor(rand() * 4) * 10;
+      var g = el("rect", { x: 140, y: 88, width: w, height: 16, rx: 3, fill: KIND[k].color, opacity: 0.95 }, layer);
+      jobs.push({ node: g, born: now, lane: spawned % 3, w: w });
+      spawned++;
+    }
+    function frame(now) {
+      if (t0 === null) t0 = now;
+      if (now - t0 > spawned * 420) spawn(now);
+      jobs = jobs.filter(function (j) {
+        var age = (now - j.born) / 1000, x, y = 76 + j.lane * 14;
+        if (age < 1.6) x = 140 + (age / 1.6) * 280;          // menuju antrean
+        else if (age < 3.4) x = 424 + ((age - 1.6) / 1.8) * (120 - j.w); // berbaris
+        else if (age < 4.2) { x = 544 + ((age - 3.4) / 0.8) * 30; j.node.setAttribute("opacity", 1 - (age - 3.4) / 0.8); }
+        else { j.node.remove(); return false; }
+        j.node.setAttribute("x", x.toFixed(1));
+        j.node.setAttribute("y", y);
+        return true;
+      });
+      requestAnimationFrame(frame);
+    }
+    if (REDUCED) { for (var s = 0; s < 6; s++) { spawn(0); jobs[s].node.setAttribute("x", 430 + (s % 3) * 36); jobs[s].node.setAttribute("y", 76 + (s % 3) * 14); } return; }
+    onVisible(svg, function () { requestAnimationFrame(frame); });
+  }
+
+  // ------------------------------------------------------------------ Scene 2: tipe VM
+  function sceneVMs(host) {
+    var VMS = [
+      { name: "SMALL", cores: 1, speed: 1, rate: 0.02 },
+      { name: "MEDIUM", cores: 1, speed: 2, rate: 0.05 },
+      { name: "LARGE", cores: 2, speed: 2, rate: 0.12 },
+      { name: "XLARGE", cores: 2, speed: 4, rate: 0.30 },
+    ];
+    var W = 720, rowH = 30, H = 52 + VMS.reduce(function (a, v) { return a + v.cores * rowH + 10; }, 0);
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "scene", role: "img",
+      "aria-label": "Empat tipe VM mengerjakan task yang sama dengan kecepatan dan tarif berbeda" }, host);
+    text(svg, 14, 18, "Task berukuran sama dijalankan di setiap VM.", "lbl b");
+    text(svg, 14, 33, "Selama SMALL menyelesaikan 1 task: berapa task selesai di VM lain, dan berapa tagihannya?", "lbl");
+    var y = 46, lanes = [];
+    VMS.forEach(function (v) {
+      el("rect", { x: 10, y: y - 4, width: W - 20, height: v.cores * rowH + 4, rx: 8, class: "vmrow" }, svg);
+      text(svg, 22, y + 14, v.name, "lbl b");
+      text(svg, 22, y + 27, v.cores + " core · " + v.speed + "× cepat", "lbl s");
+      for (var c = 0; c < v.cores; c++) {
+        var ly = y + c * rowH;
+        el("rect", { x: 140, y: ly + 6, width: 370, height: 16, rx: 4, class: "track" }, svg);
+        var bar = el("rect", { x: 140, y: ly + 6, width: 0, height: 16, rx: 4, fill: KIND[KINDS[c % 4]].color }, svg);
+        lanes.push({ bar: bar, v: v });
+      }
+      v.costNode = text(svg, 524, y + 14, "cost 0.00", "lbl mono");
+      v.doneNode = text(svg, 524, y + 27, "task selesai 0", "lbl s");
+      v.cost = 0; v.done = 0;
+      y += v.cores * rowH + 10;
+    });
+    var last = null, prog = {};
+    function frame(now) {
+      if (last === null) last = now;
+      var dt = Math.min(0.05, (now - last) / 1000); last = now;
+      var before = prog.SMALL || 0;
+      VMS.forEach(function (v) {
+        var p0 = prog[v.name] || 0, p1 = p0 + dt * v.speed * 0.25;
+        if (Math.floor(p1) > Math.floor(p0)) v.done += v.cores;
+        prog[v.name] = p1;
+      });
+      if (Math.floor(prog.SMALL) > Math.floor(before)) {  // satu siklus SMALL selesai → tampilkan, lalu reset
+        VMS.forEach(function (v) { v.lastCost = v.cost; v.lastDone = v.done; v.cost = 0; v.done = 0; });
+      }
+      lanes.forEach(function (l) {
+        var p = prog[l.v.name] % 1;
+        l.bar.setAttribute("width", (370 * p).toFixed(1));
+      });
+      VMS.forEach(function (v) {
+        v.cost += dt * v.rate * v.cores * 10;
+        v.costNode.textContent = "cost " + v.cost.toFixed(2) + (v.lastCost !== undefined ? " | lalu " + v.lastCost.toFixed(2) : "");
+        v.doneNode.textContent = "task selesai " + v.done + (v.lastDone !== undefined ? " | siklus lalu " + v.lastDone : "");
+      });
+      requestAnimationFrame(frame);
+    }
+    if (REDUCED) { lanes.forEach(function (l) { l.bar.setAttribute("width", 370 * Math.min(1, l.v.speed / 4)); }); return; }
+    onVisible(svg, function () { requestAnimationFrame(frame); });
+  }
+
+  // ------------------------------------------------------------------ Scene 3: estimasi vs aktual
+  function sceneEstimate(host) {
+    var TASKS = [
+      { k: "autograder", est: 40, act: 9 }, { k: "training", est: 120, act: 150 }, { k: "rendering", est: 80, act: 34 },
+      { k: "simulasi", est: 100, act: 96 }, { k: "autograder", est: 30, act: 6 }, { k: "rendering", est: 60, act: 92 },
+    ];
+    var W = 720, H = 40 + TASKS.length * 30, sx = 3.0;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "scene", role: "img",
+      "aria-label": "Perbandingan estimasi durasi dan durasi aktual enam task" }, host);
+    text(svg, 14, 20, "garis putus-putus = estimasi pengirim job · batang = durasi aktual (hanya evaluator yang tahu)", "lbl");
+    var bars = [];
+    TASKS.forEach(function (t, i) {
+      var y = 34 + i * 30;
+      text(svg, 14, y + 15, KIND[t.k].label, "lbl");
+      el("rect", { x: 140, y: y + 2, width: t.est * sx, height: 18, rx: 4, class: "est" }, svg);
+      var b = el("rect", { x: 140, y: y + 4, width: 0, height: 14, rx: 3, fill: KIND[t.k].color }, svg);
+      var lab = text(svg, 140 + Math.max(t.est, t.act) * sx + 8, y + 16, "", "lbl mono");
+      bars.push({ b: b, t: t, lab: lab });
+    });
+    function reveal(p) {
+      bars.forEach(function (o) {
+        o.b.setAttribute("width", (o.t.act * sx * p).toFixed(1));
+        if (p >= 1) {
+          var r = o.t.est / o.t.act;
+          o.lab.textContent = r >= 1 ? "estimasi " + r.toFixed(1) + "× kelamaan" : "aktual " + (1 / r).toFixed(1) + "× lebih lama!";
+          o.lab.setAttribute("class", r >= 1 ? "lbl mono" : "lbl mono warn");
+        }
+      });
+    }
+    if (REDUCED) return reveal(1);
+    onVisible(svg, function () {
+      var t0 = null;
+      function frame(now) {
+        if (t0 === null) t0 = now;
+        var p = Math.min(1, (now - t0) / 1800);
+        reveal(p);
+        if (p < 1) requestAnimationFrame(frame);
+      }
+      setTimeout(function () { requestAnimationFrame(frame); }, 600);
+    });
+  }
+
+  // ------------------------------------------------------------------ Scene 4: mini-puzzle interaktif
+  // 6 task, 2 VM (SMALL 1×, MEDIUM 2×, 1 core). Urutan dalam VM = EDD. fitness mainan = makespan + 5 × task terlambat.
+  function scenePuzzle(host) {
+    var TASKS = [
+      { id: "T1", k: "autograder", est: 4, act: 2, dl: 4 }, { id: "T2", k: "training", est: 10, act: 14, dl: 16 },
+      { id: "T3", k: "rendering", est: 6, act: 3, dl: 7 }, { id: "T4", k: "simulasi", est: 8, act: 8, dl: 12 },
+      { id: "T5", k: "autograder", est: 3, act: 1, dl: 3 }, { id: "T6", k: "rendering", est: 5, act: 9, dl: 13 },
+    ];
+    var VMS = [{ name: "SMALL", speed: 1 }, { name: "MEDIUM", speed: 2 }];
+    var BUDGET = 5;
+    var assign = [0, 1, 0, 1, 0, 1], used = 0, best = null, history = [];
+
+    function schedule(useActual) {
+      var free = [0, 0], fin = [], start = [];
+      var order = TASKS.map(function (t, i) { return i; }).sort(function (a, b) { return TASKS[a].dl - TASKS[b].dl; });
+      order.forEach(function (i) {
+        var j = assign[i], len = useActual ? TASKS[i].act : TASKS[i].est;
+        start[i] = free[j]; free[j] += len / VMS[j].speed; fin[i] = free[j];
+      });
+      var late = 0;
+      TASKS.forEach(function (t, i) { if (fin[i] > t.dl + 1e-9) late++; });
+      var mk = Math.max(free[0], free[1]);
+      return { start: start, fin: fin, late: late, mk: mk, fit: mk + 5 * late };
+    }
+
+    host.innerHTML = "";
+    var wrap = document.createElement("div");
+    wrap.className = "puzzle";
+    wrap.innerHTML =
+      '<p class="lbl"><b>Coba sendiri.</b> Klik task untuk memindahkannya antara VM <b>SMALL</b> dan <b>MEDIUM</b> ' +
+      '(urutan di tiap VM = EDD). <i>Fitness</i> mainan = makespan + 5 × task terlambat. ' +
+      'Angka <b>surrogate</b> gratis dan langsung berubah; tombol <b>Evaluate</b> memberi fitness aktual tetapi menghabiskan 1 FE.</p>' +
+      '<div class="chips"></div>' +
+      '<div class="pgrid"><div><div class="ptitle">Menurut surrogate (estimasi)</div><div class="gantt g-est"></div></div>' +
+      '<div><div class="ptitle">Hasil evaluator (aktual)</div><div class="gantt g-act"><p class="muted">Belum dievaluasi.</p></div></div></div>' +
+      '<div class="pbar"><button class="primary ev">Evaluate (1 FE)</button><span class="meter"></span>' +
+      '<span class="sur"></span><span class="best"></span><button class="reset">Ulangi</button></div>' +
+      '<ol class="hist"></ol>';
+    host.appendChild(wrap);
+    var chips = wrap.querySelector(".chips"), gEst = wrap.querySelector(".g-est"), gAct = wrap.querySelector(".g-act");
+    var meter = wrap.querySelector(".meter"), sur = wrap.querySelector(".sur"), bestEl = wrap.querySelector(".best");
+    var ev = wrap.querySelector(".ev"), hist = wrap.querySelector(".hist");
+
+    function drawGantt(target, s, useActual) {
+      target.innerHTML = "";
+      var W = 420, H = 92, maxT = 24, X = function (t) { return 74 + (W - 84) * Math.min(t, maxT) / maxT; };
+      var svg = el("svg", { viewBox: "0 0 " + W + " " + H, class: "scene small" }, target);
+      VMS.forEach(function (v, j) { text(svg, 4, 26 + j * 34, v.name, "lbl b"); });
+      for (var tick = 0; tick <= maxT; tick += 4) {
+        el("line", { x1: X(tick), x2: X(tick), y1: 8, y2: H - 14, class: "grid" }, svg);
+        text(svg, X(tick), H - 2, String(tick), "lbl s", "middle");
+      }
+      TASKS.forEach(function (t, i) {
+        var j = assign[i], y = 12 + j * 34, late = s.fin[i] > t.dl + 1e-9;
+        el("rect", { x: X(s.start[i]), y: y, width: Math.max(2, X(s.fin[i]) - X(s.start[i])), height: 22, rx: 3,
+          fill: KIND[t.k].color, stroke: late ? "#dc2626" : "none", "stroke-width": late ? 2.5 : 0 }, svg);
+        text(svg, (X(s.start[i]) + X(s.fin[i])) / 2, y + 15, t.id, "lbl s", "middle");
+        el("line", { x1: X(t.dl), x2: X(t.dl), y1: y - 3, y2: y + 25, class: late ? "dl late" : "dl" }, svg);
+      });
+      var info = document.createElement("div");
+      info.className = "lbl mono";
+      info.textContent = "makespan " + s.mk.toFixed(1) + " · terlambat " + s.late + " · fitness " + s.fit.toFixed(1);
+      target.appendChild(info);
+    }
+
+    function render() {
+      chips.innerHTML = "";
+      TASKS.forEach(function (t, i) {
+        var b = document.createElement("button");
+        b.className = "chip";
+        b.style.borderColor = KIND[t.k].color;
+        b.innerHTML = "<b>" + t.id + "</b> " + KIND[t.k].label + "<br><span>estimasi " + t.est + " · deadline " + t.dl +
+          "</span><br><span class='vm'>→ " + VMS[assign[i]].name + "</span>";
+        b.onclick = function () { assign[i] = 1 - assign[i]; render(); };
+        chips.appendChild(b);
+      });
+      var s = schedule(false);
+      drawGantt(gEst, s, false);
+      sur.innerHTML = "surrogate: <b>" + s.fit.toFixed(1) + "</b>";
+      meter.innerHTML = "evaluation budget: " + Array(BUDGET + 1).join("●").split("").map(function (c, k) {
+        return k < BUDGET - used ? "<span class='fe on'>●</span>" : "<span class='fe'>○</span>";
+      }).join("") + " (" + (BUDGET - used) + " FE)";
+      bestEl.innerHTML = best ? "terbaik aktual: <b>" + best.toFixed(1) + "</b>" : "";
+      ev.disabled = used >= BUDGET;
+    }
+    ev.onclick = function () {
+      if (used >= BUDGET) return;
+      used++;
+      var a = schedule(true), s = schedule(false);
+      drawGantt(gAct, a, true);
+      best = best === null ? a.fit : Math.min(best, a.fit);
+      var li = document.createElement("li");
+      li.innerHTML = "FE " + used + ": surrogate " + s.fit.toFixed(1) + " → aktual <b>" + a.fit.toFixed(1) + "</b>" +
+        (Math.abs(a.fit - s.fit) > 2 ? " <span class='warn'>(meleset jauh!)</span>" : "");
+      hist.appendChild(li);
+      if (used >= BUDGET) {
+        var end = document.createElement("li");
+        end.innerHTML = "<b>Budget habis.</b> Di contest sungguhan, schedule aktual terbaikmu (" + best.toFixed(1) + ") yang dinilai.";
+        hist.appendChild(end);
+      }
+      render();
+    };
+    wrap.querySelector(".reset").onclick = function () {
+      assign = [0, 1, 0, 1, 0, 1]; used = 0; best = null; hist.innerHTML = "";
+      gAct.innerHTML = '<p class="muted">Belum dievaluasi.</p>'; render();
+    };
+    render();
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var map = { jobs: sceneJobs, vms: sceneVMs, estimate: sceneEstimate, puzzle: scenePuzzle };
+    document.querySelectorAll("[data-scene]").forEach(function (n) {
+      var f = map[n.dataset.scene];
+      if (f) { try { f(n); } catch (e) { n.textContent = ""; } }
+    });
+  });
+})();
