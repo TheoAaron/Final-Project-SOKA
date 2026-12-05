@@ -5,9 +5,15 @@ import math
 import heapq
 import sys
 import time
-from array import array
 
 from soka_sdk import BudgetExhausted, run
+
+
+EXPERIMENT_OPTIONS = {
+    "noise_scenarios": 0,
+    "sla_extra_weight": 0.0,
+    "disable_two_opt": False,
+}
 
 
 def _queues(assign, prio, m):
@@ -31,35 +37,37 @@ def _normalize(assign, prio, m):
     return assign, prio
 
 
-def _key(assign, prio, m):
-    a, p = _normalize(assign, prio, m)
-    # Compact exact keys keep the per-CPU search cache small at 1,000 tasks.
-    return bytes(a) + array("H", p).tobytes()
+class ScheduleState:
+    """Keep ordered VM queues so a move only recomputes the queues it changes."""
 
-
-class DeltaSurrogate:
-    """Cache per-VM fitness parts so a move only resimulates its affected VMs."""
-
-    def __init__(self, problem, assign, prio, parts=None):
+    def __init__(self, problem, assign, prio=None, lengths=None, extra_sla_weight=0.0):
         self.problem = problem
-        self.assign = assign
-        self.prio = prio
-        self.parts = parts if parts is not None else [
-            self._vm_parts(vm) for vm in range(problem.m)
+        self.assign = list(assign)
+        if prio is None:
+            self.queues = [[] for _ in range(problem.m)]
+            for task, vm in enumerate(self.assign):
+                self.queues[vm].append(task)
+        else:
+            self.queues = _queues(self.assign, prio, problem.m)
+        self.lengths = lengths or [problem.est_length]
+        self.extra_sla_weight = extra_sla_weight
+        self.parts = [
+            [self._vm_parts(vm, self.queues[vm], scenario) for vm in range(problem.m)]
+            for scenario in self.lengths
         ]
-        self.fitness = self._combine(self.parts)
+        self.fitnesses = []
+        self.sla_values = []
+        self.objective = 0.0
+        self._combine()
 
-    def _vm_parts(self, vm, assign=None, prio=None):
+    def _vm_parts(self, vm, queue, lengths):
         problem = self.problem
-        assignment = self.assign if assign is None else assign
-        priorities = self.prio if prio is None else prio
-        tasks = [i for i, assigned in enumerate(assignment) if assigned == vm]
-        tasks.sort(key=lambda i: (priorities[i], i))
         free = [0.0] * problem.pes[vm]
         busy = cost = finish_sum = tardiness = 0.0
         late_count = 0
-        for task in tasks:
-            duration = problem.est_length[task] / problem.mips[vm]
+        late_tasks = []
+        for task in queue:
+            duration = lengths[task] / problem.mips[vm]
             core = free.index(min(free))
             free[core] += duration
             finish = free[core]
@@ -69,7 +77,9 @@ class DeltaSurrogate:
             if problem.deadline is not None:
                 lateness = finish - problem.deadline[task]
                 tardiness += max(0.0, lateness)
-                late_count += lateness > 0.05
+                if lateness > 0.05:
+                    late_count += 1
+                    late_tasks.append(task)
         return (
             max(free, default=0.0),
             busy / problem.pes[vm],
@@ -77,25 +87,18 @@ class DeltaSurrogate:
             finish_sum,
             tardiness,
             late_count,
+            tuple(late_tasks),
         )
 
-    def updated(self, assign, prio, affected_vms):
-        parts = list(self.parts)
-        next_assign, next_prio = list(assign), list(prio)
-        for vm in affected_vms:
-            parts[vm] = self._vm_parts(vm, next_assign, next_prio)
-        return DeltaSurrogate(self.problem, next_assign, next_prio, parts)
-
-    def _combine(self, parts):
+    def _combine_scenario(self, parts):
         problem = self.problem
-        completions = [part[0] for part in parts]
+        makespan = max((part[0] for part in parts), default=0.0)
         loads = [part[1] for part in parts]
-        makespan = max(completions, default=0.0)
         cost = sum(part[2] for part in parts)
         mean_load = sum(loads) / problem.m
-        imbalance = (
-            (max(loads) - min(loads)) / mean_load if mean_load > 0 else 0.0
-        )
+        imbalance = (max(loads) - min(loads)) / mean_load if mean_load > 0 else 0.0
+        finish_sum = sum(part[3] for part in parts)
+        sla = 0.0
         weights = problem.weights
         bounds = problem.bounds
         fitness = (
@@ -103,18 +106,15 @@ class DeltaSurrogate:
             + weights["cost"] * cost / bounds["cost_norm"]
             + weights["imbalance"] * imbalance
         )
-        finish_sum = sum(part[3] for part in parts)
         if weights.get("response", 0.0):
-            fitness += (
-                weights["response"] * finish_sum / problem.n
-                / bounds["makespan_norm"]
-            )
-        if problem.deadline is not None and weights.get("sla", 0.0):
+            fitness += weights["response"] * finish_sum / problem.n / bounds["makespan_norm"]
+        if problem.deadline is not None:
             sla = (
                 sum(part[4] for part in parts) / problem.n / bounds["makespan_norm"]
                 + sum(part[5] for part in parts) / problem.n
             )
-            fitness += weights["sla"] * sla
+            if weights.get("sla", 0.0):
+                fitness += weights["sla"] * sla
         penalty = 0.0
         deadline_cap = problem.constraints.get("deadline_s")
         cost_cap = problem.constraints.get("cost_max")
@@ -122,7 +122,52 @@ class DeltaSurrogate:
             penalty += max(0.0, makespan - deadline_cap) / deadline_cap
         if cost_cap:
             penalty += max(0.0, cost - cost_cap) / cost_cap
-        return fitness + weights.get("lambda", 3.0) * penalty
+        fitness += weights.get("lambda", 3.0) * penalty
+        return fitness, sla
+
+    def _combine(self):
+        values = [self._combine_scenario(parts) for parts in self.parts]
+        self.fitnesses = [value[0] for value in values]
+        self.sla_values = [value[1] for value in values]
+        self.objective = sum(
+            fitness + self.extra_sla_weight * sla
+            for fitness, sla in values
+        ) / len(values)
+
+    @property
+    def fitness(self):
+        return self.fitnesses[0]
+
+    def recompute(self, vms):
+        for scenario_index, lengths in enumerate(self.lengths):
+            for vm in vms:
+                self.parts[scenario_index][vm] = self._vm_parts(
+                    vm, self.queues[vm], lengths
+                )
+        self._combine()
+
+    def clone(self):
+        clone = object.__new__(ScheduleState)
+        clone.problem = self.problem
+        clone.assign = list(self.assign)
+        clone.queues = [queue.copy() for queue in self.queues]
+        clone.lengths = self.lengths
+        clone.extra_sla_weight = self.extra_sla_weight
+        clone.parts = [scenario.copy() for scenario in self.parts]
+        clone.fitnesses = self.fitnesses.copy()
+        clone.sla_values = self.sla_values.copy()
+        clone.objective = self.objective
+        return clone
+
+    def schedule(self):
+        prio = [0] * self.problem.n
+        for queue in self.queues:
+            for rank, task in enumerate(queue):
+                prio[task] = rank
+        return self.assign.copy(), prio
+
+    def key(self):
+        return tuple(tuple(queue) for queue in self.queues)
 
 
 def _edd_mct(problem):
@@ -228,306 +273,373 @@ def _greedy_variant(problem, mode):
     return _normalize(assign, prio, m)
 
 
-def _pick_task(problem, rng):
-    """Bias relocation toward long or urgent tasks but retain broad exploration."""
-    if rng.random() < 0.35:
-        return rng.randrange(problem.n)
+def _urgent_tasks(problem):
+    """Precompute SLA-sensitive choices once; proposal generation must be cheap."""
     if problem.deadline is None:
-        return max(range(problem.n), key=lambda i: problem.est_length[i]) if rng.random() < 0.5 \
-            else rng.randrange(problem.n)
-    urgent = sorted(
+        return list(range(problem.n))
+    return sorted(
         range(problem.n),
         key=lambda i: problem.deadline[i] / max(problem.est_length[i], 1.0),
     )[:max(1, problem.n // 8)]
-    return rng.choice(urgent)
 
 
-def _neighbor(problem, assign, prio, rng):
-    a, p = list(assign), list(prio)
-    move = rng.random()
-    if move < 0.62:
-        task = _pick_task(problem, rng)
-        targets = [vm for vm in problem.eligible_vms(task) if vm != a[task]]
+def _random_move(
+    problem, state, rng, urgent, eligible_vms=None, directed=True, disable_two_opt=False
+):
+    move_roll = rng.random()
+    if move_roll < (0.72 if disable_two_opt else 0.52):
+        task = rng.choice(urgent) if problem.deadline is not None and rng.random() >= 0.35 \
+            else rng.randrange(problem.n)
+        old_vm = state.assign[task]
+        eligible = eligible_vms[task] if eligible_vms is not None \
+            else problem.eligible_vms(task)
+        targets = [vm for vm in eligible if vm != old_vm]
         if targets:
-            old_vm = a[task]
-            a[task] = rng.choice(targets)
-            return _normalize(a, p, problem.m), (old_vm, a[task])
-    elif move < 0.78:
-        first = rng.randrange(problem.n)
-        candidates = [
-            second for second in range(problem.n)
-            if a[first] != a[second]
-            and problem.eligible(first, a[second])
-            and problem.eligible(second, a[first])
-        ]
-        if candidates:
-            second = rng.choice(candidates)
-            affected = (a[first], a[second])
-            a[first], a[second] = a[second], a[first]
-            return _normalize(a, p, problem.m), affected
+            old_pos = state.queues[old_vm].index(task)
+            new_vm = rng.choice(targets)
+            insert_at = min(old_pos, len(state.queues[new_vm])) if disable_two_opt \
+                else rng.randrange(len(state.queues[new_vm]) + 1)
+            return ("relocate", task, old_vm, old_pos, new_vm, insert_at)
+        return None
 
-    # 2-opt reverses one contiguous section of a single VM queue. This changes
-    # completion times for deadline-sensitive tasks without changing feasibility.
-    queues = _queues(a, p, problem.m)
-    eligible_queues = [vm for vm, queue in enumerate(queues) if len(queue) >= 2]
-    affected = ()
-    if eligible_queues:
-        vm = rng.choice(eligible_queues)
-        affected = (vm,)
-        queue = queues[vm]
-        left = rng.randrange(len(queue) - 1)
-        right = rng.randrange(left + 1, len(queue))
-        queue[left:right + 1] = reversed(queue[left:right + 1])
-        _set_queue_priority(p, queue)
-    return _normalize(a, p, problem.m), affected
-
-
-def _features(problem, assign, surrogate, long_ids):
-    """Compact schedule descriptors let evaluator residuals correct surrogate ranking."""
-    bucket_work = [0.0, 0.0, 0.0, 0.0]
-    long_fast = long_total = 0.0
-    for task, vm in enumerate(assign):
-        machine = problem.vms[vm]
-        kind = machine.get("type", "")
-        bucket = {"SMALL": 0, "MEDIUM": 1, "LARGE": 2, "XLARGE": 3}.get(kind, 1)
-        work = problem.est_length[task] / problem.mips[vm]
-        bucket_work[bucket] += work
-        if task in long_ids:
-            long_total += work
-            if problem.mips[vm] >= 1000:
-                long_fast += work
-    scale = max(sum(bucket_work), 1e-12)
-    fast_work = (bucket_work[2] + bucket_work[3]) / scale
-    xl_work = bucket_work[3] / scale
-    long_fast_share = long_fast / long_total if long_total else 0.0
-    return (1.0, surrogate, fast_work, xl_work, long_fast_share)
-
-
-def _solve_linear(matrix, vector):
-    """Small pivoted Gaussian elimination for the five-parameter residual fit."""
-    size = len(vector)
-    augmented = [list(matrix[row]) + [vector[row]] for row in range(size)]
-    for col in range(size):
-        pivot = max(range(col, size), key=lambda row: abs(augmented[row][col]))
-        if abs(augmented[pivot][col]) < 1e-12:
-            return None
-        augmented[col], augmented[pivot] = augmented[pivot], augmented[col]
-        divisor = augmented[col][col]
-        for j in range(col, size + 1):
-            augmented[col][j] /= divisor
-        for row in range(size):
-            if row == col:
+    if disable_two_opt or rng.random() < 0.36:
+        for _ in range(16):
+            first = rng.randrange(problem.n)
+            second = rng.randrange(problem.n)
+            vm_a, vm_b = state.assign[first], state.assign[second]
+            if vm_a == vm_b:
                 continue
-            factor = augmented[row][col]
-            for j in range(col, size + 1):
-                augmented[row][j] -= factor * augmented[col][j]
-    return [augmented[row][size] for row in range(size)]
+            if problem.eligible(first, vm_b) and problem.eligible(second, vm_a):
+                pos_a = state.queues[vm_a].index(first)
+                pos_b = state.queues[vm_b].index(second)
+                return ("swap", first, pos_a, vm_a, second, pos_b, vm_b)
+        if disable_two_opt:
+            return None
+
+    queues = state.queues
+    active = [vm for vm, queue in enumerate(queues) if len(queue) >= 2]
+    if not active:
+        return None
+    late_vms = [
+        vm for vm in active
+        if state.parts[0][vm][5] > 0
+    ]
+    choices = late_vms if directed and late_vms and rng.random() < 0.75 else active
+    vm = rng.choice(choices)
+    queue = queues[vm]
+    move_kind = rng.random()
+    if move_kind < 0.65:
+        length = rng.randint(2, min(8, len(queue)))
+        if late_vms and vm in late_vms and rng.random() < 0.6:
+            late_tasks = state.parts[0][vm][6]
+            late_pos = queue.index(rng.choice(late_tasks))
+            left = max(0, min(len(queue) - length, late_pos - rng.randrange(length)))
+        else:
+            left = rng.randrange(len(queue) - length + 1)
+        return ("reverse", vm, left, left + length)
+    if move_kind < 0.85:
+        pos = rng.randrange(len(queue) - 1)
+        return ("adjacent", vm, pos)
+    source = rng.randrange(len(queue))
+    target = rng.randrange(len(queue))
+    if source == target:
+        return ("adjacent", vm, min(source, len(queue) - 2))
+    return ("or_opt", vm, source, target)
 
 
-class ResidualModel:
-    """Learn a conservative actual-minus-surrogate correction from spent FE."""
+def _apply_move(state, move):
+    if move is None:
+        return None
+    kind = move[0]
+    if kind == "relocate":
+        _, task, old_vm, old_pos, new_vm, insert_at = move
+        affected = (old_vm, new_vm)
+        changed_tasks = {task: old_vm}
+    elif kind == "swap":
+        _, first, pos_a, vm_a, second, pos_b, vm_b = move
+        affected = (vm_a, vm_b)
+        changed_tasks = {first: vm_a, second: vm_b}
+    else:
+        affected = (move[1],)
+        changed_tasks = {}
 
-    def __init__(self):
-        self.samples = []
-        self.coefficients = None
+    old_queues = {vm: state.queues[vm].copy() for vm in affected}
+    old_parts = [
+        {vm: state.parts[index][vm] for vm in affected}
+        for index in range(len(state.parts))
+    ]
+    old_objective = state.objective
 
-    def observe(self, features, predicted, actual):
-        self.samples.append((features, actual - predicted))
-        if len(self.samples) < 6:
-            return
-        size = len(features)
-        matrix = [[0.0] * size for _ in range(size)]
-        vector = [0.0] * size
-        for row, residual in self.samples:
-            for i in range(size):
-                vector[i] += row[i] * residual
-                for j in range(size):
-                    matrix[i][j] += row[i] * row[j]
-        # Shrink uncertain coefficients toward zero; the intercept is left free.
-        for i in range(1, size):
-            matrix[i][i] += 4.0
-        self.coefficients = _solve_linear(matrix, vector)
+    if kind == "relocate":
+        state.queues[old_vm].pop(old_pos)
+        state.queues[new_vm].insert(min(insert_at, len(state.queues[new_vm])), task)
+        state.assign[task] = new_vm
+    elif kind == "swap":
+        state.queues[vm_a][pos_a] = second
+        state.queues[vm_b][pos_b] = first
+        state.assign[first], state.assign[second] = vm_b, vm_a
+    elif kind == "reverse":
+        _, vm, left, right = move
+        state.queues[vm][left:right + 1] = reversed(state.queues[vm][left:right + 1])
+    elif kind == "adjacent":
+        _, vm, pos = move
+        state.queues[vm][pos], state.queues[vm][pos + 1] = (
+            state.queues[vm][pos + 1], state.queues[vm][pos]
+        )
+    else:
+        _, vm, source, target = move
+        task = state.queues[vm].pop(source)
+        state.queues[vm].insert(target, task)
 
-    def predict(self, features, surrogate):
-        if self.coefficients is None:
-            return surrogate
-        correction = sum(a * b for a, b in zip(self.coefficients, features))
-        return surrogate + max(-0.25 * max(surrogate, 0.1),
-                               min(0.25 * max(surrogate, 0.1), correction))
+    state.recompute(affected)
+    return affected, old_queues, changed_tasks, old_parts, old_objective
+
+
+def _undo_move(state, undo):
+    if undo is None:
+        return
+    _, old_queues, changed_tasks, old_parts, old_objective = undo
+    for vm, queue in old_queues.items():
+        state.queues[vm] = queue
+    for task, vm in changed_tasks.items():
+        state.assign[task] = vm
+    for scenario_index, parts in enumerate(old_parts):
+        for vm, part in parts.items():
+            state.parts[scenario_index][vm] = part
+    state._combine()
+    state.objective = old_objective
+
+
+def _scenario_lengths(problem, count, rng):
+    lengths = [problem.est_length]
+    for _ in range(count):
+        lengths.append([
+            length * rng.lognormvariate(-0.5 * 0.3 ** 2, 0.3)
+            for length in problem.est_length
+        ])
+    return lengths
 
 
 def solve(problem, evaluate, rng):
-    start = time.process_time()
-    cpu_deadline = start + 0.86 * problem.cpu_limit_s
-    surrogate_cache = {}
-    feature_cache = {}
+    cpu_start = time.process_time()
+    wall_start = time.perf_counter()
+    cpu_deadline = cpu_start + 0.88 * problem.cpu_limit_s
+    wall_deadline = wall_start + 0.82 * problem.time_limit_s
+    options = EXPERIMENT_OPTIONS
+    scenario_count = max(0, int(options.get("noise_scenarios", 0)))
+    extra_sla_weight = float(options.get("sla_extra_weight", 0.0))
+    disable_two_opt = bool(options.get("disable_two_opt", False))
+    lengths = _scenario_lengths(problem, scenario_count, rng)
+    urgent = _urgent_tasks(problem)
+    eligible_vms = [problem.eligible_vms(task) for task in range(problem.n)]
     evaluated = set()
-    best_actual = None
-    best_actual_f = math.inf
     best_actual_state = None
-    model = ResidualModel()
-    long_ids = set(sorted(
-        range(problem.n), key=lambda i: problem.est_length[i], reverse=True
-    )[:max(1, problem.n // 10)])
+    best_actual_fitness = math.inf
+    evaluate_calls = 0
 
-    def score(schedule, base_state=None, affected_vms=()):
-        a, p = schedule
-        key = _key(a, p, problem.m)
-        if base_state is None:
-            state = DeltaSurrogate(problem, a, p)
-        else:
-            state = base_state.updated(a, p, affected_vms)
-        value = surrogate_cache.setdefault(key, state.fitness)
-        if key not in feature_cache:
-            feature_cache[key] = _features(problem, a, value, long_ids)
-        features = feature_cache[key]
-        return model.predict(features, value), value, features, key, state
+    def time_left():
+        return time.process_time() < cpu_deadline and time.perf_counter() < wall_deadline
 
-    def submit(schedules):
-        nonlocal best_actual, best_actual_f, best_actual_state
-        fresh = []
-        fresh_info = []
-        for candidate in schedules:
-            a, p = _normalize(candidate[0], candidate[1], problem.m)
-            key = _key(a, p, problem.m)
-            if key in evaluated or key in {entry[0] for entry in fresh_info}:
-                continue
-            surrogate_value = surrogate_cache.get(key)
-            if surrogate_value is None:
-                surrogate_value = problem.surrogate(a, p)
-                surrogate_cache[key] = surrogate_value
-            if key not in feature_cache:
-                feature_cache[key] = _features(problem, a, surrogate_value, long_ids)
-            features = feature_cache[key]
-            fresh.append((a, p))
-            fresh_info.append((key, surrogate_value, features))
-            if len(fresh) >= min(32, evaluate.remaining):
-                break
-        if not fresh or evaluate.remaining <= 0:
-            return
-        try:
-            results = evaluate(fresh)
-        except BudgetExhausted:
-            # Any completed evaluations are retained by the SDK even if a batch
-            # crosses the budget boundary.
-            for key, surrogate_value, features in fresh_info:
-                evaluated.add(key)
-            if evaluate.best is not None and evaluate.best_fitness < best_actual_f:
-                best_actual_f = evaluate.best_fitness
-                best_actual = evaluate.best
-                best_actual_state = DeltaSurrogate(problem, *best_actual)
-            return
-        for candidate, result, (key, surrogate_value, features) in zip(fresh, results, fresh_info):
-            evaluated.add(key)
-            if result.feasible and result.fitness is not None:
-                model.observe(features, surrogate_value, result.fitness)
-                if result.fitness < best_actual_f:
-                    best_actual_f = result.fitness
-                    best_actual = (list(candidate[0]), list(candidate[1]))
-                    best_actual_state = DeltaSurrogate(problem, *best_actual)
-
-    initial = _edd_mct(problem)
-    initial_state = DeltaSurrogate(problem, *initial)
-    if evaluate.remaining > 0:
-        submit([initial])
-
-    # A short, screened EDD neighborhood is valuable when task estimates are
-    # biased: keep the hand-built seed but let a few actual FEs test its local
-    # alternatives before spending budget on wider exploration.
-    initial_pool = []
-    for _ in range(72):
-        candidate, affected = _neighbor(problem, initial[0], initial[1], rng)
-        ranked, _, _, _, _ = score(candidate, initial_state, affected)
-        initial_pool.append((ranked, candidate))
-    initial_pool.sort(key=lambda item: item[0])
-    submit([item[1] for item in initial_pool[:min(4, evaluate.remaining)]])
-
-    # Keep EDD as the first FE for early best-so-far quality, then spend a few
-    # early FE on structurally different dispatching heuristics.
-    seeds = [
-        _min_min(problem),
-        _greedy_variant(problem, "long"),
-        _greedy_variant(problem, "slack"),
-        _greedy_variant(problem, "cost"),
-    ]
-    seeds.sort(key=lambda item: score(item)[0])
-    submit(seeds[:min(3, evaluate.remaining)])
-
-    current = initial
-    current_state = initial_state
-    current_rank = score(current)[0]
-    temperature_start = max(0.004, 0.018 * max(abs(current_rank), 0.5))
-    portfolio = {}
-    iterations = 0
-    batch_period = 40
-    batch_size = 8 if evaluate.budget >= 5000 else 4
-    portfolio_limit = max(64, batch_size * 16)
-
-    while evaluate.remaining > 0 and time.process_time() < cpu_deadline:
-        proposal, affected = _neighbor(problem, current[0], current[1], rng)
-        rank, raw_score, features, key, proposal_state = score(
-            proposal, current_state, affected
-        )
-        iterations += 1
-        if key not in evaluated:
-            old = portfolio.get(key)
-            if old is None or rank < old[0]:
-                portfolio[key] = (rank, proposal, raw_score, features)
-
-        progress = min(1.0, iterations / max(1000, 18 * problem.n))
-        temperature = max(temperature_start * (1.0 - progress) ** 2, 0.00015)
-        delta = rank - current_rank
-        if delta <= 0 or rng.random() < math.exp(-min(delta / temperature, 60.0)):
-            current, current_rank = proposal, rank
-            current_state = proposal_state
-
-        # Small FE batches make good solutions visible early and periodically
-        # recalibrate which part of the surrogate is most predictive.
-        if iterations % batch_period == 0:
-            portfolio_ranked = sorted(
-                [
-                    (
-                        model.predict(row[3], row[2]),
-                        row,
-                    )
-                    for row in portfolio.values()
-                ],
-                key=lambda item: item[0],
+    def record_evaluator_best():
+        nonlocal best_actual_state, best_actual_fitness
+        evaluator_best = getattr(evaluate, "best", None)
+        evaluator_best_fitness = getattr(evaluate, "best_fitness", math.inf)
+        if evaluator_best is not None and evaluator_best_fitness < best_actual_fitness:
+            best_actual_fitness = evaluator_best_fitness
+            best_actual_state = ScheduleState(
+                problem, evaluator_best[0], evaluator_best[1], lengths, extra_sla_weight
             )
-            batch = [item[1][1] for item in portfolio_ranked[:batch_size]]
-            if best_actual is not None and best_actual_state is not None \
-                    and evaluate.remaining > len(batch):
-                local_pool = []
-                for _ in range(24):
-                    candidate, affected = _neighbor(
-                        problem, best_actual[0], best_actual[1], rng
-                    )
-                    local_rank, _, _, _, _ = score(
-                        candidate, best_actual_state, affected
-                    )
-                    local_pool.append((local_rank, candidate))
-                local_pool.sort(key=lambda item: item[0])
-                batch.extend(
-                    item[1] for item in local_pool[:min(2, evaluate.remaining - len(batch))]
-                )
-            if batch:
-                submit(batch)
-                portfolio = {
-                    _key(item[1][1][0], item[1][1][1], problem.m): item[1]
-                    for item in portfolio_ranked[batch_size:portfolio_limit]
-                }
-            if time.process_time() >= cpu_deadline:
-                break
 
-    if best_actual is not None:
+    def submit(states):
+        nonlocal best_actual_state, best_actual_fitness, evaluate_calls
+        fresh = []
+        fresh_keys = set()
+        schedules = []
+        for state in states:
+            key = state.key()
+            if key in evaluated or key in fresh_keys:
+                continue
+            schedule = state.schedule()
+            fresh.append((state, schedule))
+            schedules.append(schedule)
+            fresh_keys.add(key)
+            if len(fresh) >= min(256, evaluate.remaining):
+                break
+        if not fresh or evaluate.remaining <= 0 or not time_left():
+            return 0
+        evaluate_calls += 1
+        try:
+            results = evaluate(schedules)
+        except BudgetExhausted:
+            evaluated.update(fresh_keys)
+            record_evaluator_best()
+            return 0
+        for (state, _), result in zip(fresh, results):
+            evaluated.add(state.key())
+            if result.feasible and result.fitness is not None \
+                    and result.fitness < best_actual_fitness:
+                best_actual_fitness = result.fitness
+                best_actual_state = state.clone()
+        record_evaluator_best()
+        return len(results)
+
+    def materialize(base, move):
+        candidate = base.clone()
+        if _apply_move(candidate, move) is None:
+            return None
+        return candidate
+
+    edd = ScheduleState(problem, *_edd_mct(problem), lengths, extra_sla_weight)
+    if evaluate.remaining > 0:
+        submit([edd])
+
+    # A small EDD neighborhood and varied dispatching seeds give early actual
+    # feedback before the more expensive search phases begin.
+    initial_moves = []
+    for _ in range(72):
+        if not time_left():
+            break
+        move = _random_move(
+            problem, edd, rng, urgent, eligible_vms,
+            disable_two_opt=disable_two_opt,
+        )
+        undo = _apply_move(edd, move)
+        if undo is not None:
+            initial_moves.append((edd.objective, move))
+            _undo_move(edd, undo)
+    initial_moves.sort(key=lambda row: row[0])
+    initial_neighbors = [
+        state for _, move in initial_moves[:4]
+        if (state := materialize(edd, move)) is not None
+    ]
+    submit(initial_neighbors)
+
+    seeds = [
+        ScheduleState(problem, *_min_min(problem), lengths, extra_sla_weight),
+        ScheduleState(problem, *_greedy_variant(problem, "long"), lengths, extra_sla_weight),
+        ScheduleState(problem, *_greedy_variant(problem, "slack"), lengths, extra_sla_weight),
+        ScheduleState(problem, *_greedy_variant(problem, "cost"), lengths, extra_sla_weight),
+    ]
+    seeds.sort(key=lambda state: state.objective)
+    submit(seeds[:3])
+
+    seed_pool = [edd] + seeds + initial_neighbors
+    best_surrogate = min(seed_pool, key=lambda state: state.objective).clone()
+    current = best_surrogate.clone()
+
+    # Calibrate temperature from the schedule's own uphill-move scale rather
+    # than an arbitrary fraction of total fitness.
+    sampled_uphill = []
+    for _ in range(300):
+        if not time_left():
+            break
+        move = _random_move(
+            problem, current, rng, urgent, eligible_vms,
+            disable_two_opt=disable_two_opt,
+        )
+        undo = _apply_move(current, move)
+        if undo is not None:
+            delta = current.objective - best_surrogate.objective
+            if delta > 0:
+                sampled_uphill.append(delta)
+            _undo_move(current, undo)
+    sampled_uphill.sort()
+    temperature_start = sampled_uphill[len(sampled_uphill) // 2] / 1.2 \
+        if sampled_uphill else max(1e-5, abs(current.objective) * 0.002)
+    temperature_end = max(1e-8, 0.02 * temperature_start)
+    sa_start = time.process_time()
+    sa_deadline = sa_start + 0.45 * max(0.0, cpu_deadline - sa_start)
+    sa_span = max(sa_deadline - sa_start, 1e-9)
+    temperature = temperature_start
+    sa_iterations = 0
+    sa_proposals = 0
+    stagnant = 0
+    restart_after = max(1000, 3 * problem.n)
+
+    while evaluate.remaining > 0 and time_left() and time.process_time() < sa_deadline:
+        if sa_iterations % 20 == 0:
+            progress = min(1.0, max(0.0, (time.process_time() - sa_start) / sa_span))
+            temperature = temperature_start * (temperature_end / temperature_start) ** progress
+        move = _random_move(problem, current, rng, urgent, disable_two_opt=disable_two_opt)
+        old_objective = current.objective
+        undo = _apply_move(current, move)
+        sa_iterations += 1
+        if undo is None:
+            continue
+        sa_proposals += 1
+        delta = current.objective - old_objective
+        if delta <= 0.0 or rng.random() < math.exp(-min(delta / max(temperature, 1e-12), 700.0)):
+            if current.objective < best_surrogate.objective:
+                best_surrogate = current.clone()
+                stagnant = 0
+            else:
+                stagnant += 1
+        else:
+            _undo_move(current, undo)
+            stagnant += 1
+        if stagnant >= restart_after and time_left():
+            current = best_surrogate.clone()
+            stagnant = 0
+
+    sa_elapsed = time.process_time() - sa_start
+    # Keep the best surrogate state as an FE candidate, but only actual FE
+    # results can replace the final incumbent.
+    submit([best_surrogate])
+
+    # Spend the remaining budget exploring around the best actual schedule.
+    batch_size = 8 if evaluate.budget <= 5000 else 16
+    pool_size = 200 if evaluate.budget <= 5000 else 120
+    local_iterations = 0
+    while evaluate.remaining > 0 and time_left():
+        base = best_actual_state if best_actual_state is not None else best_surrogate
+        pool = []
+        for _ in range(pool_size):
+            if not time_left():
+                break
+            move = _random_move(
+                problem, base, rng, urgent, eligible_vms,
+                disable_two_opt=disable_two_opt,
+            )
+            undo = _apply_move(base, move)
+            if undo is None:
+                continue
+            pool.append((base.objective, move))
+            _undo_move(base, undo)
+        if not pool:
+            break
+        pool.sort(key=lambda row: row[0])
+        top_count = min(batch_size - batch_size // 4, len(pool))
+        chosen = pool[:top_count]
+        exploration = pool[top_count:]
+        random_count = min(batch_size - len(chosen), len(exploration))
+        if random_count:
+            chosen.extend(rng.sample(exploration, random_count))
+        candidates = [
+            state for _, move in chosen
+            if (state := materialize(base, move)) is not None
+        ]
+        if not candidates:
+            continue
+        used = submit(candidates)
+        local_iterations += len(pool)
+        if used == 0 and evaluate.remaining > 0 and not time_left():
+            break
+
+    record_evaluator_best()
+    cpu_elapsed = time.process_time() - cpu_start
+    wall_elapsed = time.perf_counter() - wall_start
+    if best_actual_state is not None:
         print(
             f"[hybrid-sa-2opt] FE={evaluate.used}/{evaluate.budget}, "
-            f"best_actual={best_actual_f:.8g}, surrogate_candidates={len(surrogate_cache)}, "
-            f"iterations={iterations}, calibration_samples={len(model.samples)}",
+            f"best_actual={best_actual_fitness:.8g}, SA_iterations={sa_iterations}, "
+            f"SA_proposals={sa_proposals}, SA_iter_s={sa_proposals / max(sa_elapsed, 1e-9):.1f}, "
+            f"local_samples={local_iterations}, eval_calls={evaluate_calls}, "
+            f"CPU={cpu_elapsed:.3f}s, wall={wall_elapsed:.3f}s, "
+            f"scenarios={len(lengths)}, extra_sla={extra_sla_weight:g}",
             file=sys.stderr,
         )
-        return best_actual
-    return initial
+        return best_actual_state.schedule()
+    return edd.schedule()
 
 
 if __name__ == "__main__":

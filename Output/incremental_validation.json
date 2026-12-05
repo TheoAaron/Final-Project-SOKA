@@ -1,0 +1,23 @@
+[
+  {
+    "instance": "P-G-T",
+    "moves": 500,
+    "undos": 274,
+    "max_abs_fitness_error": 4.440892098500626e-16,
+    "wall_s": 0.2666584
+  },
+  {
+    "instance": "P-R-T",
+    "moves": 500,
+    "undos": 259,
+    "max_abs_fitness_error": 1.3322676295501878e-15,
+    "wall_s": 0.42175699999999994
+  },
+  {
+    "instance": "P-S-T",
+    "moves": 500,
+    "undos": 257,
+    "max_abs_fitness_error": 8.881784197001252e-16,
+    "wall_s": 0.2559279000000001
+  }
+]

@@ -1,0 +1,2 @@
+instance,seed,variant,fitness,q,k,fe,cpu_used,wall_used,SA_iterations,SA_proposals,SA_iter_s,local_samples,eval_calls,fe_delay_s
+P-G-N,1,core,1.2047645939245366,71.60385490488278,65.58919550656466,1793,14.34375,41.0075336,160581,160581,15202.9,22517,116,0.005

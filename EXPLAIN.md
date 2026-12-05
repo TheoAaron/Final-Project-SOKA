@@ -1,119 +1,133 @@
-# Panduan kode dan persiapan ujian lisan
+# Code map and oral-exam preparation
 
-## Peta program
+## Code map
 
-`program.py` adalah satu-satunya file algoritma yang dimaksudkan untuk
-submission. Judge menyediakan `soka_sdk.py` resmi saat program dijalankan.
+`program.py` is the one-file solver submitted to the judge.
 
-1. **Helper antrean (`_queues`, `_normalize`, `_key`)** membuat urutan task per
-   VM konsisten. Kunci kanonis membedakan jadwal yang benar-benar berbeda dan
-   mencegah FE ganda; bentuk bytes mengurangi pemakaian memori cache.
-2. **`DeltaSurrogate`** menyimpan komponen fitness tiap VM. Setiap move memberi
-   daftar VM terdampak; hanya antrean itu yang disimulasikan ulang. Komponen
-   global lalu digabung: makespan, cost, imbalance, response/SLA, penalty.
-3. **`_edd_mct`, `_min_min`, dan `_greedy_variant`** membuat seed EDD-MCT,
-   Min-Min heap malas, serta varian long-job, slack, dan cost-aware. Penempatan
-   selalu memakai VM eligible.
-4. **`_neighbor`** memindahkan task ke VM eligible, menukar assignment hanya
-   jika kedua syarat RAM tetap benar, atau membalik segmen antrean satu VM
-   (2-opt).
-5. **`ResidualModel`** mengumpulkan hasil FE dan setelah enam observasi
-   mencocokkan model residual teratur. Prediksi skor aktual dibatasi ±25% dari
-   skor surrogate untuk mengurangi risiko overfit.
-6. **`solve`** mengevaluasi EDD-MCT dahulu, menyaring tetangga awal dan seed
-   pembanding, lalu menjalankan annealing. Suhu turun kuadratik; kandidat lebih
-   buruk masih bisa diterima di awal. Guard CPU berhenti pada 86%
-   `problem.cpu_limit_s`.
-7. **Evaluator** dipanggil hanya di `submit`, pada baris yang menjalankan
-   `evaluate(fresh)`. Setiap item dalam `fresh` menghabiskan satu FE. EDD adalah
-   FE pertama. Set `evaluated` mencegah jadwal kanonis yang sama dikirim ulang;
-   `evaluate.used` dan `evaluate.remaining` mengatur batch/penghentian.
-8. **Return/fallback:** `solve` mengembalikan jadwal dengan fitness aktual
-   terbaik. SDK juga menyimpan jadwal feasible terbaik dan mengirimkannya jika
-   solver berhenti terlalu awal atau error.
+1. **`_queues`, `_normalize`** are used when constructing initial schedules.
+   The iterative SA path keeps already ordered queues and does not normalize or
+   sort all tasks on every proposal.
+2. **`ScheduleState`** stores `assign`, per-VM ordered queues, and per-VM
+   fitness components. `recompute(vms)` recalculates only changed queues; the
+   global objective then combines makespan, cost, imbalance, response/SLA, and
+   configured cap penalties.
+3. **`_edd_mct`, `_min_min`, `_greedy_variant`** build EDD-MCT, Min-Min, and
+   long-job, slack, and cost-aware seeds. Initial placements use eligible VMs.
+4. **`_random_move`, `_apply_move`, `_undo_move`** implement relocation, a
+   RAM-safe cross-VM swap, short 2-opt reversal, adjacent swap, and small
+   Or-opt. Only affected queue copies and component values are kept in the
+   undo record.
+5. **`_urgent_tasks`** precomputes the urgent task subset once. `_scenario_lengths`
+   creates optional fixed duration scenarios for the P5 experiment; production
+   defaults to the original estimate only.
+6. **`solve` initial phase** evaluates EDD first, screens a small EDD
+   neighborhood, and evaluates up to three alternative heuristic seeds.
+   It starts SA from the best seed under the selected surrogate objective.
+7. **SA calibration and loop** sample 300 moves for uphill deltas, set
+   `T0=median/1.2`, and cool geometrically to `0.02*T0` according to elapsed
+   CPU time. SA acceptance compares the same raw surrogate objective on both
+   sides. It does not call the evaluator on every proposal.
+8. **Evaluator call site:** `submit()` invokes `evaluate(schedules)`. Each
+   schedule costs one FE, regardless of batch size. `evaluated` stores
+   per-VM queue-order keys so the same schedule is not resubmitted.
+9. **Evaluator-guided local search** uses remaining time to sample 200
+   candidates for tight budgets or 120 for normal budgets around the best
+   actual schedule. It evaluates up to 8 or 16 candidates: the best surrogate
+   candidates plus random exploration.
+10. **Runtime guards and return:** search stops at 88% CPU or 82% wall time.
+    The returned schedule is the best feasible schedule observed through
+    evaluator results (or the SDK's best schedule if a budget exception occurs).
 
-## Alasan parameter
-- EDD dievaluasi sebagai FE pertama; setelahnya empat tetangga yang lolos
-  surrogate dan seed pembanding memberi feedback aktual sejak awal.
-- Batch berukuran 4 untuk budget <5.000 FE dan 8 untuk budget normal; paling
-  banyak dua kandidat tambahan berasal dari tetangga jadwal aktual terbaik.
-- 72 kandidat awal dan 24 kandidat sekitar jadwal aktual terbaik per batch
-  hanya memakai surrogate, bukan FE.
-- Suhu awal sekitar 1,8% objective dan turun sampai batas kecil. Ini
-  memungkinkan penerimaan uphill terkendali tanpa mengubah satuan fitness.
-- Model residual baru dipakai setelah enam pasangan FE dan koreksinya dibatasi
-  ±25% agar beberapa observasi noisy tidak mendominasi ranking.
-- Guard CPU menyisakan 14% waktu untuk finalisasi/protokol judge.
+## Parameter choices
+- The 300 uphill samples calibrate temperature to each instance's move scale;
+  median uphill acceptance at T0 is approximately `exp(-1.2) = 0.30`.
+- Time-based cooling still reaches its target even when iteration throughput
+  varies with task count or CPU speed.
+- SA has a nominal 45% CPU allocation. If initialization overruns that window,
+  the deadline shifts later, still bounded by the overall 88% CPU guard. The
+  remaining time supports actual evaluator-guided neighborhood search,
+  especially important when surrogate ranking is noisy.
+- Short queue reversals (2–8 tasks), late-task queue preference, adjacent
+  swaps, and Or-opt are intended to make 2-opt changes locally meaningful.
+- P5's fixed lognormal scenarios and P6's extra SLA weight are experiments, not
+  production defaults unless multi-seed score evidence supports them.
+- Five-feature residual regression was removed: it had weak, uncontrolled
+  ablation evidence and added ranking instability.
+- A 5 ms/FE delay in `run_all.py` is an explicit overhead model. It is not a
+  guarantee that the server judge has exactly that latency.
 
-## Batas validasi lokal
-Oracle lokal menyembunyikan durasi aktual dari solver, tetapi boleh dipakai
-`run_all.py` untuk mengukur hasil eksperimen. `judge.py run` tidak dapat
-meluncurkan subprocess pada Windows ini karena `preexec_fn` hanya didukung
-Unix. Karena itu `run_all.py` memanggil fungsi `solve` yang sama dengan
-`Problem` dan Oracle aktual dari kit secara in-process. Cara ini memeriksa
-fitness/FE, tetapi tidak memvalidasi protokol subprocess atau sandbox judge.
-Lakukan Test run di server sebelum Graded run.
+## What is not proved locally
+The in-process runner uses the public `Problem` API and local Oracle; it can
+measure actual fitness, FE, checkpoints, and feasibility. It does not exercise
+the official sandbox protocol on this Windows host, and local public results
+do not establish hidden-instance performance or global optimality.
 
-## 15 pertanyaan ujian dan jawaban
+## 15 oral-exam questions and answers
 
-1. **Algoritma apa yang digunakan?**  
-   Simulated annealing untuk move assignment dengan 2-opt reversal antrean,
-   dibantu surrogate dan pemilihan kandidat melalui evaluator.
+1. **What algorithm does the solver use?**  
+   Constructive EDD/Min-Min-style heuristics seed simulated annealing. SA uses
+   eligible-VM moves and queue-order 2-opt, then actual evaluator results guide
+   a final local-search phase.
 
-2. **Apa arti `assign[i]`?**  
-   Indeks VM yang menjalankan task ke-i.
+2. **Why is this hybrid suitable?**  
+   Heuristics create sensible assignments quickly; SA explores beyond a single
+   greedy schedule; 2-opt adjusts order on a VM without changing RAM
+   feasibility; evaluator-guided search checks candidates against actual
+   durations.
 
-3. **Bagaimana urutan antrean ditentukan?**  
-   `prio[i]` adalah prioritas pada VM task tersebut; angka lebih kecil berjalan
-   lebih dahulu. Program menormalkan prioritas menjadi rank setelah perubahan.
+3. **What is `assign[i]`?**  
+   The index of the VM that runs task `i`.
 
-4. **FE pertama digunakan untuk apa?**  
-   `submit([initial])` mengevaluasi seed EDD-MCT. Satu schedule menghabiskan
-   tepat satu FE.
+4. **How is queue order represented?**  
+   Each VM has an ordered task list. Priorities are generated as ranks only
+   when a candidate is submitted or returned.
 
-5. **Berapa FE untuk satu batch?**  
-   Satu FE untuk setiap schedule di list yang diberikan ke `evaluate`; batch
-   hanya mengurangi overhead panggilan, bukan biaya FE.
+5. **How is the initial temperature chosen?**  
+   The solver samples 300 uphill deltas and divides their median by 1.2, giving
+   an initial uphill acceptance probability near 30%.
 
-6. **Mengapa perlu surrogate?**  
-   `problem.surrogate` menghitung fitness dari durasi estimasi tanpa FE, sehingga
-   banyak kandidat dapat disaring sebelum memakai evaluator aktual.
+6. **Why cool by elapsed CPU time?**  
+   Candidate throughput changes with instance size and machine speed, so a
+   fixed iteration schedule may not reach its final temperature before timeout.
 
-7. **Bagaimana menghindari FE duplikat?**  
-   Assignment dan rank prioritas per-VM dikanonisasi menjadi kunci bytes yang
-   disimpan di `evaluated`.
+7. **Does every SA iteration call the evaluator?**  
+   No. SA uses the surrogate and incremental per-VM state. The evaluator is
+   called in `submit()` on selected batches; each schedule in a batch uses one
+   FE.
 
-8. **Bagaimana aturan acceptance annealing?**  
-   Kandidat lebih baik diterima. Kandidat lebih buruk diterima dengan peluang
-   `exp(-delta / temperature)` agar pencarian dapat keluar dari optimum lokal.
+8. **What is the FE allocation by phase?**  
+   One FE evaluates EDD first, up to four screen EDD neighbors and up to three
+   alternative seeds are evaluated next. SA proposals use zero FE. The local
+   phase submits up to 8 schedules for tight budgets or 16 for normal budgets
+   per batch, subject to remaining FE and runtime.
 
-9. **Apa arti 2-opt di program ini?**  
-   Membalik satu segmen antrean pada satu VM; urutan selesai task/SLA berubah,
-   tetapi assignment dan kelayakan RAM tidak berubah.
+9. **Why can the best surrogate schedule lose on actual fitness?**  
+   Surrogate durations are estimates and can be biased per task. The evaluator
+   uses actual durations, so ranking estimates cannot identify the actual
+   winner perfectly.
 
-10. **Bagaimana constraint RAM dipatuhi?**  
-    Kandidat relokasi hanya berasal dari `eligible_vms`; swap dicek pada kedua
-    arah sebelum dipakai.
+10. **How does the incremental state save time?**  
+    A move only copies/recomputes the queue(s) it changes. Rejected moves restore
+    those queues and their prior component values; it avoids sorting all tasks
+    and rescoring every VM for each proposal.
 
-11. **Apakah cost cap dilarang dilampaui?**  
-    Tidak sebagai constraint feasible keras. Pelampauan mendapat penalty resmi
-    yang masuk ke surrogate dan evaluator aktual.
+11. **How does 2-opt work here?**  
+    It reverses a short contiguous segment in a single VM queue. Unlike TSP,
+    it changes task execution order and SLA, not travel distance.
 
-12. **Bagaimana kalibrasi berjalan?**  
-    Setiap FE memberi skor aktual dan surrogate serta fitur jadwal. Regresi
-    residual teratur memprediksi koreksi ranking; program tidak mengklaim
-    mengetahui durasi aktual tiap task.
+12. **How is RAM feasibility maintained?**  
+    Relocation destinations come from `eligible_vms`. A swap is accepted only
+    if each task is eligible on the other's VM. Order-only moves keep the same
+    assignments.
 
-13. **Apa yang terjadi menjelang CPU limit?**  
-    Pencarian berhenti pada 86% dari batas CPU lalu mengembalikan jadwal aktual
-    terbaik. SDK juga punya fallback best-so-far.
+13. **Is a cost cap a hard constraint?**  
+    No. When the instance defines one, over-cap cost adds the official penalty
+    to the objective. The evaluator remains the authority on feasibility.
 
-14. **Apakah jadwal pasti optimum global?**  
-    Tidak. SA dan 2-opt adalah heuristik tanpa sertifikat optimum; jadwal yang
-    lebih baik mungkin ada dan surrogate dapat salah urut.
+14. **What runtime limits are enforced?**  
+    The solver guards at 88% of CPU and 82% of wall time, leaving margin for
+    output and harness overhead. Local FE-delay emulation is approximate.
 
-15. **Mengapa suatu keluarga data bisa mendapat skor rendah?**  
-    Bias estimasi dapat mengacaukan ranking SLA/makespan, constraint RAM dapat
-    membatasi pilihan, atau FE/CPU terbatas mungkin tidak menemukan jadwal lebih
-    baik. Bandingkan makespan, cost, DI, SLA, checkpoint FE, dan variasi seed
-    sebelum menyimpulkan penyebab.
+15. **Is the returned schedule guaranteed optimal?**  
+    No. It is the best feasible schedule evaluated before the budget or time
+    guard stops the heuristic. A better schedule may exist.

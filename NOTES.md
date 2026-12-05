@@ -192,6 +192,81 @@ has different CPU cost and consequently reaches a different FE count. On this
 seed, the complete method improves on both removed-component variants, but the
 margin should not be generalized without more ablations/seeds.
 
+### Handout repair smoke tests (2026-12-05; preliminary, one seed each)
+The handout's P1-P8 changes were applied while keeping the required hybrid
+SA + 2-opt method. The former solver's median 3-seed baseline is retained above;
+these smoke tests only check the new implementation before the full five-seed
+sweep completes.
+
+| Instance | Fitness | Q | Total | FE | CPU / limit | Wall / limit | SA proposals/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| P-G-T | 1.138371 | 84.7 | 83.4 | 1,146 | 8.03 / 15 s | 24.66 / 30 s | 17,944.8 |
+| P-G-N | 1.204765 | 71.6 | 73.4 | 1,793 | 14.34 / 25 s | 41.01 / 50 s | 15,202.9 |
+
+Both use seed 1 and emulate 5 ms per FE. CPU stayed below 90% of the limit and
+wall time below 85%; P-G-T used less than its full FE budget because the
+wall-clock guard stopped search first. Against the handout's profiled baseline
+of about 600 iterations/s, these measured SA proposal rates exceed the 5x
+throughput target by more than 25x on these two cases. These are not multi-seed
+score claims.
+
+The five-feature residual regression was removed: it was recalibrated during
+the SA phase, which made acceptance compare changing ranks, and its prior
+ablation was uncontrolled. The SDK's `Problem.raw` is built from
+`Instance.public_dict()`, which omits anchors and compliance references, so the
+P6 experiment uses the handout's fallback constant 0.3; it is not enabled in
+the core production options without five-seed evidence.
+
+The first full five-seed sweep exposed that K was allocated backwards for P4
+(120 samples tight, 200 normal). It is preserved in
+`Output/pre_k_adjust_core_seeds1-2-3-4-5_delay5ms.json`; it averaged 79.6
+total points and is historical only. After correcting K to 200 tight / 120
+normal, a scale test showed that setup could consume the nominal SA window.
+The solver now allocates 45% of CPU time remaining at SA entry, so setup cannot
+use up the entire annealing phase; the rest is available for evaluator-guided
+local search. Intermediate corrected-K results with the earlier static
+deadline, the adaptive deadline, and a later nominal-floor experiment are
+preserved as `Output/pre_dynamic_sa_core_seeds1-2-3-4-5_delay5ms.json`,
+`Output/pre_sa_budget_floor_core_seeds1-2-3-4-5_delay5ms.json`, and
+`Output/pre_nominal_sa_floor_core_seeds1-2-3-4-5_delay5ms.json`.
+
+### Final five-seed hybrid results
+Core variant, seeds 1-5, 5 ms emulated evaluator delay per FE, K=200 tight /
+120 normal. Scores and runtime summaries are generated from the per-seed
+records in `Output/core_seeds1-2-3-4-5_delay5ms.json` and
+`Output/core_seeds1-2-3-4-5_delay5ms.csv`.
+
+| Instance | Median fitness | Q | S | E | K | Total | Mean FE | Mean CPU s | Max wall s | SA proposals/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| P-G-N | 1.191181 | 74.7 | 91.1 | 74.5 | 63.8 | 74.7 | 1,929 | 13.27 | 41.20 | 15,167 |
+| P-G-T | 1.150240 | 82.0 | 96.8 | 70.7 | 67.4 | 79.6 | 1,077 | 8.36 | 24.69 | 18,428 |
+| P-R-N | 0.993585 | 72.4 | 97.4 | 70.3 | 75.4 | 75.0 | 2,983 | 21.14 | 65.80 | 14,048 |
+| P-R-T | 1.432434 | 85.2 | 100.0 | 76.7 | 68.2 | 82.9 | 1,768 | 14.15 | 41.10 | 17,344 |
+| P-S-N | 1.505747 | 83.2 | 92.0 | 82.9 | 66.0 | 81.4 | 1,972 | 12.62 | 41.22 | 16,384 |
+| P-S-T | 1.496481 | 85.7 | 88.0 | 83.0 | 70.1 | 83.2 | 1,092 | 8.46 | 24.67 | 20,623 |
+
+Across all six instances the average component/total scores are Q=80.53,
+S=94.23, E=76.35, K=68.50, and total=79.47. Four of six instances reach Q≥80.
+All runs remained within the solver's CPU and wall-clock guards. The weakest
+total is P-G-N (74.7); P-R-N also has relatively low Q (72.4). The result is a
+strong heuristic outcome, not a proof of global optimality: hidden actual task
+lengths differ from surrogate estimates, and the finite SA/2-opt search can
+miss better schedules. The target Q threshold is met on four instances, but
+P-S-T stability is 88.0, below the per-instance 90-point target; the overall
+mean S is 94.23. P5/P6 optional variants remain disabled because no five-seed
+comparison supports adopting their extra noise scenarios or SLA weight.
+
+Validation:
+- Incremental state: 500 moves each on P-G-T, P-R-T, and P-S-T; all checked
+  moves were RAM-feasible, undo restored the original state, and maximum
+  absolute score error versus `Problem.surrogate` was below 1.4e-15.
+- Scale smoke test: synthetic 1,000-task / 64-VM instance, feasible within the
+  3 s CPU / 6 s wall limits, with SA enabled after the deadline correction.
+  This is a scale smoke test, not a quality guarantee on hidden instances.
+- The runner uses local Oracle actuals and emulates 5 ms per FE; this is not the
+  official judge subprocess protocol. The provided CLI remains unverified on
+  Windows because its `preexec_fn` is Unix-only.
+
 ## Fase 6 - documentation
 `STRATEGY_CARD.md` explains the algorithm and AI-use declaration.
 `EXPLAIN.md` contains a code map and 15 oral-exam questions/answers.

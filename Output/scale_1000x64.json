@@ -1,0 +1,15 @@
+{
+  "tasks": 1000,
+  "vms": 64,
+  "feasible": true,
+  "fitness": 1.0046337798377227,
+  "FE": 54,
+  "SA_iterations": 1413,
+  "SA_proposals": 1413,
+  "SA_iter_s": 12918.9,
+  "CPU_s": 2.640625,
+  "CPU_limit_s": 3.0,
+  "wall_s": 3.4180866,
+  "wall_limit_s": 6.0,
+  "emulated_fe_delay_ms": 5
+}

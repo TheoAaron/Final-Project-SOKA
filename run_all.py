@@ -9,9 +9,12 @@ import argparse
 import json
 import math
 import random
+import re
 import statistics
 import sys
 import time
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -28,11 +31,13 @@ import program
 class LocalEvaluator:
     """Keep evaluator semantics, including one FE per submitted schedule."""
 
-    def __init__(self, oracle: Oracle, budget: int):
+    def __init__(self, oracle: Oracle, budget: int, fe_delay_s: float = 0.0):
         self.oracle = oracle
         self.budget = budget
+        self.fe_delay_s = fe_delay_s
         self.used = 0
         self.best_fitness = math.inf
+        self.best = None
         self.checkpoints = {}
 
     @property
@@ -44,10 +49,13 @@ class LocalEvaluator:
         for assign, prio in solutions:
             if self.remaining <= 0:
                 raise BudgetExhausted()
+            if self.fe_delay_s:
+                time.sleep(self.fe_delay_s)
             raw = self.oracle.evaluate(assign, prio, count=False)
             self.used += 1
             if raw.feasible and raw.fitness < self.best_fitness:
                 self.best_fitness = raw.fitness
+                self.best = (list(assign), list(prio))
             for fraction in (0.10, 0.25, 0.50):
                 key = f"{int(100 * fraction)}%"
                 if key not in self.checkpoints and self.used >= math.ceil(fraction * self.budget):
@@ -60,7 +68,7 @@ class LocalEvaluator:
         return results
 
 
-def run_one(instance_path: Path, seed: int):
+def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: str = "core"):
     instance = Instance.load(instance_path)
     public = json.loads(instance_path.read_text(encoding="utf-8"))
     budget = int(instance.limits["budget_fe"])
@@ -73,10 +81,22 @@ def run_one(instance_path: Path, seed: int):
     }
     problem = Problem(init)
     oracle = Oracle(instance, use_true=True)
-    evaluator = LocalEvaluator(oracle, budget)
+    evaluator = LocalEvaluator(oracle, budget, fe_delay_s)
     cpu_start = time.process_time()
-    assign, prio = program.solve(problem, evaluator, random.Random(seed))
+    wall_start = time.perf_counter()
+    logs = StringIO()
+    variants = {
+        "core": {"noise_scenarios": 0, "sla_extra_weight": 0.0, "disable_two_opt": False},
+        "p5": {"noise_scenarios": 3, "sla_extra_weight": 0.0, "disable_two_opt": False},
+        "p6": {"noise_scenarios": 0, "sla_extra_weight": 0.3, "disable_two_opt": False},
+        "p5-p6": {"noise_scenarios": 3, "sla_extra_weight": 0.3, "disable_two_opt": False},
+        "no2opt": {"noise_scenarios": 0, "sla_extra_weight": 0.0, "disable_two_opt": True},
+    }
+    program.EXPERIMENT_OPTIONS = variants[variant]
+    with redirect_stderr(logs):
+        assign, prio = program.solve(problem, evaluator, random.Random(seed))
     cpu_used = time.process_time() - cpu_start
+    wall_used = time.perf_counter() - wall_start
     result = oracle.evaluate(assign, prio, count=False)
     if not result.feasible:
         raise RuntimeError(f"{instance.id}: solver returned an infeasible schedule")
@@ -93,13 +113,32 @@ def run_one(instance_path: Path, seed: int):
         "sla": weights.get("sla", 0.0) * result.metrics.get("sla", 0.0),
         "penalty": weights.get("lambda", 3.0) * result.metrics.get("penalty", 0.0),
     }
+    log = logs.getvalue()
+    numeric = {
+        key: (float(value) if "." in value else int(value))
+        for key, value in re.findall(
+            r"(SA_iterations|SA_proposals|SA_iter_s|local_samples|eval_calls)=([0-9.]+)",
+            log,
+        )
+    }
     return {
+        "instance": instance.id,
+        "seed": seed,
+        "variant": variant,
         "fitness": result.fitness,
         "q": q_score,
         "k": k_score,
         "fe": evaluator.used,
         "cpu_limit": instance.limits["cpu_time_limit_s"],
         "cpu_used": cpu_used,
+        "wall_used": wall_used,
+        "fe_delay_s": fe_delay_s,
+        "SA_iterations": numeric.get("SA_iterations", 0),
+        "SA_proposals": numeric.get("SA_proposals", 0),
+        "SA_iter_s": numeric.get("SA_iter_s", 0.0),
+        "local_samples": numeric.get("local_samples", 0),
+        "eval_calls": numeric.get("eval_calls", 0),
+        "solver_stderr": log.strip(),
         "metrics": result.metrics,
         "components": components,
         "checkpoints": {
@@ -111,13 +150,26 @@ def run_one(instance_path: Path, seed: int):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3])
+    parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3, 4, 5])
     parser.add_argument("--instances", nargs="+",
                         default=["P-G-N", "P-G-T", "P-R-N", "P-R-T", "P-S-N", "P-S-T"])
+    parser.add_argument("--variant", choices=["core", "p5", "p6", "p5-p6", "no2opt"],
+                        default="core")
+    parser.add_argument("--fe-delay-ms", type=float, default=5.0)
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "Output")
     args = parser.parse_args()
-    print("instance  median fitness [random / heuristic / GA / BKS]   Q  S  E  K  total")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    all_rows = []
+    summary_rows = []
+    delay_s = max(0.0, args.fe_delay_ms) / 1000.0
+    print(f"variant={args.variant} seeds={args.seeds} FE delay={args.fe_delay_ms:g}ms")
+    print("instance  median fitness [random / heuristic / GA / BKS]   Q  S  E  K  total   FE    CPU   wall-max   SA it/s")
     for code in args.instances:
-        rows = [run_one(KIT / "instances" / f"{code}.json", seed) for seed in args.seeds]
+        rows = [
+            run_one(KIT / "instances" / f"{code}.json", seed, delay_s, args.variant)
+            for seed in args.seeds
+        ]
+        all_rows.extend(rows)
         fits = [row["fitness"] for row in rows]
         ks = [row["k"] for row in rows]
         mean = statistics.mean(fits)
@@ -134,7 +186,14 @@ def main():
         print(f"{code:8} {statistics.median(fits):.6f} "
               f"[{refs[0]:.3f} / {refs[1]:.3f} / {refs[2]:.3f} / {refs[3]:.3f}] "
               f"{q:5.1f} {s:5.1f} {e:5.1f} {k:5.1f} {total:6.1f} "
-              f"(mean={mean:.6f}, CV={100*cv:.2f}%, FE={statistics.mean(row['fe'] for row in rows):.0f})")
+              f"{statistics.mean(row['fe'] for row in rows):5.0f} "
+              f"{statistics.mean(row['cpu_used'] for row in rows):6.2f} "
+              f"{max(row['wall_used'] for row in rows):9.2f} "
+              f"{statistics.mean(row['SA_iter_s'] for row in rows):7.1f}")
+        print(f"  CV={100*cv:.3f}% mean fitness={mean:.6f}; "
+              f"CPU max/limit={max(row['cpu_used'] for row in rows):.2f}/"
+              f"{rows[0]['cpu_limit']:.0f}s; wall max/limit={max(row['wall_used'] for row in rows):.2f}/"
+              f"{json.loads((KIT / 'instances' / f'{code}.json').read_text(encoding='utf-8'))['limits']['wall_time_limit_s']}s")
         metrics = {
             key: statistics.mean(row["metrics"].get(key, 0.0) for row in rows)
             for key in ("makespan", "cost", "di", "sla", "sla_violations",
@@ -150,6 +209,40 @@ def main():
               + ", ".join(f"{key}={value:.5g}" for key, value in components.items()))
         print(f"  CPU: mean={statistics.mean(row['cpu_used'] for row in rows):.2f}s "
               f"/ limit={rows[0]['cpu_limit']}s")
+        summary_rows.append({
+            "instance": code,
+            "fitness_median": statistics.median(fits),
+            "fitness_mean": mean,
+            "fitness_cv_percent": 100 * cv,
+            "Q": q, "S": s, "E": e, "K": k, "total": total,
+            "FE_mean": statistics.mean(row["fe"] for row in rows),
+            "CPU_mean_s": statistics.mean(row["cpu_used"] for row in rows),
+            "CPU_max_s": max(row["cpu_used"] for row in rows),
+            "wall_max_s": max(row["wall_used"] for row in rows),
+            "SA_iterations_mean": statistics.mean(row["SA_iterations"] for row in rows),
+            "SA_iter_s_mean": statistics.mean(row["SA_iter_s"] for row in rows),
+        })
+    overall = {
+        key: statistics.mean(row[key] for row in summary_rows)
+        for key in ("Q", "S", "E", "K", "total")
+    }
+    print("overall mean across instances: "
+          + ", ".join(f"{key}={value:.2f}" for key, value in overall.items()))
+    prefix = f"{args.variant}_seeds{'-'.join(map(str, args.seeds))}_delay{args.fe_delay_ms:g}ms"
+    (args.output_dir / f"{prefix}.json").write_text(
+        json.dumps({"overall": overall, "summary": summary_rows, "runs": all_rows}, indent=2),
+        encoding="utf-8",
+    )
+    columns = [
+        "instance", "seed", "variant", "fitness", "q", "k", "fe", "cpu_used",
+        "wall_used", "SA_iterations", "SA_proposals", "SA_iter_s", "local_samples",
+        "eval_calls", "fe_delay_s",
+    ]
+    with (args.output_dir / f"{prefix}.csv").open("w", encoding="utf-8", newline="") as stream:
+        import csv
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows({key: row.get(key) for key in columns} for row in all_rows)
 
 
 if __name__ == "__main__":

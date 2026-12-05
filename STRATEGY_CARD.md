@@ -1,61 +1,77 @@
 # Strategy card — Hybrid Simulated Annealing + 2-Opt (SOKA)
 
-## Ide algoritma
-Solver memulai dari EDD-MCT: task diurutkan menurut deadline dan ditempatkan ke
-VM/core eligible dengan estimasi waktu selesai paling cepat. Seed pembanding
-Min-Min, long-job, slack deadline, dan cost-aware juga dibuat, lalu disaring
-menggunakan surrogate.
+## Core method
+The solver is a hybrid of constructive scheduling heuristics, simulated
+annealing (SA), 2-opt queue reversals, and evaluator-guided local search.
+EDD-MCT is evaluated first. Min-Min and long-job, slack, and cost-aware
+dispatching schedules provide diverse seeds. SA starts from the best seed under
+the current surrogate objective and explores eligible-VM relocation, RAM-safe
+cross-VM swaps, short queue reversals, adjacent swaps, and small Or-opt moves.
 
-Pencarian utamanya adalah **simulated annealing** dengan tiga jenis tetangga:
-pindah task ke VM eligible lain, menukar assignment dua task yang sama-sama
-memenuhi RAM, dan **2-opt** yang membalik satu segmen antrean pada satu VM.
-2-opt di sini mengubah urutan eksekusi task, bukan jarak perjalanan seperti
-masalah TSP.
+The SA initial temperature is measured from 300 sampled uphill changes:
+`T0 = median(uphill_delta) / 1.2`. Geometric cooling is based on elapsed CPU
+time over the SA phase, ending at `0.02*T0`; acceptance uses the same raw
+surrogate objective for both states. SA has a nominal 45% CPU allocation; if
+initialization overruns that window, its deadline shifts later while the total
+88% CPU guard remains in force. Remaining time is used for candidate batches
+selected around the best actual evaluator result.
 
-## Penggunaan surrogate dan kalibrasi
-Surrogate gratis yang memakai estimasi durasi menyaring semua kandidat.
-Evaluator dipakai untuk seed EDD pertama, sebagian tetangga awal, seed
-pembanding terpilih, dan kandidat terbaik secara berkala. Kunci jadwal
-kanonis mencegah assignment dan urutan per-VM yang sama dikirim dua kali.
+## Incremental state and evaluator budget
+`ScheduleState` keeps an assignment, ordered task queues per VM, and per-VM
+fitness components. A proposed move copies/saves only affected queues and
+recomputes those VMs' components; rejected moves restore that small undo record.
+Priorities and the duplicate key are materialized only for candidates sent to
+the evaluator. The selected candidate batch combines top surrogate-ranked
+neighbors with random neighbors, because estimated durations are noisy.
 
-Untuk setiap FE, program menyimpan pasangan (skor surrogate, skor aktual) serta
-fitur jadwal: konstanta, skor surrogate, porsi workload pada VM lebih cepat,
-porsi workload XLARGE, dan porsi workload 10% task terpanjang yang ditempatkan
-pada VM lebih cepat. Setelah enam observasi, regresi residual teratur
-memprediksi koreksi aktual-minus-surrogate. Koreksi dibatasi ±25% skor agar
-sampel kecil/noisy tidak mengalahkan surrogate. Ini mengoreksi ranking kandidat,
-bukan menebak durasi aktual setiap task.
+The evaluator is called only by `submit()`. EDD is the first FE. A short EDD
+neighborhood and the best three dispatching alternatives are tested next.
+During the SA phase, proposals use no FE. In the remaining local-search phase,
+each iteration samples up to 200 neighbors for tight budgets or 120 for normal
+budgets, then submits up to 8 or 16 candidates respectively (best ranked plus
+random exploration). The tight tier spends more remaining CPU screening a
+smaller FE budget, while the normal tier limits screening overhead. Each
+submitted schedule consumes one FE; duplicate queue orders are filtered before
+submission. The solver returns the best feasible schedule observed by the
+actual evaluator.
 
-## Batasan dan komponen fitness
-- **RAM:** penempatan awal dan perpindahan memakai `problem.eligible_vms(i)`.
-  Swap hanya dilakukan jika kedua assignment baru eligible.
-- **Deadline:** EDD menjadi seed, SLA masuk ke fitness surrogate, dan 2-opt
-  mencoba urutan antrean lain. Fitness aktual dari evaluator tetap acuan akhir.
-- **Cost cap / deadline global:** keduanya merupakan penalty dalam fitness,
-  bukan syarat feasible mutlak. Surrogate dan evaluator menghitung penalty itu;
-  solver tidak menjamin semua jadwal di bawah cost cap.
-- **Fitness:** makespan, cost, imbalance, response/SLA, serta penalty dihitung
-  sesuai weights/constraints instance. Delta surrogate hanya mensimulasikan
-  ulang VM yang terdampak lalu menggabungkan komponen global.
+Optional experiments in `run_all.py` enable three lognormal duration scenarios
+(`p5`), an extra SLA-ranking weight of 0.3 (`p6`), or disable queue-order
+moves (`no2opt`). The production defaults leave P5 and P6 disabled unless
+multi-seed results justify adopting them. There is no learned residual model:
+the previous five-feature regression was not sufficiently supported by
+controlled ablation evidence.
 
-## FE, CPU, dan fallback
-`evaluate([schedule, ...])` memakai satu FE untuk setiap schedule. Panggilan
-pertama mengevaluasi EDD-MCT; berikutnya berupa batch kecil: maksimal 4 untuk
-budget ketat (<5.000 FE), 8 untuk budget normal, ditambah sampai dua tetangga
-dari jadwal aktual terbaik jika masih ada budget. Pencarian berhenti pada 86%
-dari CPU limit dan mengembalikan jadwal terbaik yang pernah dievaluasi aktual.
-Jika fungsi solver berhenti/error, SDK tetap mengirim best feasible yang
-disimpan evaluator.
+## Constraints and objective
+- **RAM:** seed construction and relocation use `problem.eligible_vms(i)`;
+  cross-VM swaps check both tasks' new VMs. Queue-only operators do not change
+  assignments.
+- **Deadline/SLA:** EDD and slack seeds, urgent-task relocation, and queue
+  operators focus on deadlines. Queue choice favors VMs with late tasks under
+  the surrogate; 2-opt reversals are short (2–8 tasks). SLA remains part of
+  the instance-weighted fitness. The optional P6 weight is experimental.
+- **Cost cap / global deadline:** penalty terms are included when the public
+  instance defines those caps. Penalties do not imply hard feasibility.
+- **Fitness:** makespan, cost, imbalance, response time (when weighted),
+  deadline SLA, and cap penalties follow the public instance weights and
+  bounds. The true evaluator result, not a surrogate score, selects the final
+  incumbent.
 
-## Batas hasil
-Ini heuristik stokastik, bukan bukti optimum global. Skor surrogate rendah bisa
-berakhir dengan SLA aktual lebih buruk karena estimasi durasi berbeda dari
-aktual. Satu angka fitness evaluator tidak cukup untuk mengidentifikasi bias
-durasi task satu per satu; kalibrasi hanya memanfaatkan residual jadwal yang
-telah dievaluasi. Hasil public instance juga tidak menjamin hasil hidden.
+## Runtime and validation
+The solver uses both CPU and wall-clock guards: at most 88% of `cpu_limit_s`
+and 82% of `time_limit_s`. Local tests can emulate 5 ms of overhead per FE;
+this is an approximation, not a measurement of every judge environment.
+`run_all.py` uses the public `Problem` API and local Oracle in-process. It can
+verify feasibility and actual fitness, but does not verify the official
+subprocess/sandbox protocol on Windows.
 
-## Deklarasi penggunaan AI
-Copilot membantu memahami kit, merancang algoritma, menulis sebagian kode,
-debug, dan menyusun dokumentasi eksperimen. Tim perlu meninjau dan memahami
-setiap bagian, khususnya FE, delta fitness, aturan penerimaan annealing, 2-opt,
-dan kalibrasi, untuk dapat menjelaskannya pada ujian lisan.
+The algorithm is stochastic and heuristic; it has no global-optimum guarantee.
+Scenario and SLA-weight experiments are retained only if five-seed results
+improve aggregate score without materially harming stability. No score or
+hidden-instance performance is guaranteed.
+
+## AI-use declaration
+Copilot assisted with reading the kit and handout, designing and implementing
+the search, debugging, and running/documenting experiments. The team must review
+and understand the move operators, incremental fitness, temperature schedule,
+FE use, and constraint checks before explaining the code in an oral exam.

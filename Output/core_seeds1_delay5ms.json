@@ -1,0 +1,64 @@
+{
+  "summary": [
+    {
+      "instance": "P-G-N",
+      "fitness_median": 1.2047645939245366,
+      "fitness_mean": 1.2047645939245366,
+      "fitness_cv_percent": 0.0,
+      "Q": 71.60385490488278,
+      "S": 100.0,
+      "E": 70.43506116091883,
+      "K": 65.58919550656466,
+      "total": 73.3659514430522,
+      "FE_mean": 1793,
+      "CPU_mean_s": 14.34375,
+      "CPU_max_s": 14.34375,
+      "wall_max_s": 41.0075336,
+      "SA_iterations_mean": 160581,
+      "SA_iter_s_mean": 15202.9
+    }
+  ],
+  "runs": [
+    {
+      "instance": "P-G-N",
+      "seed": 1,
+      "variant": "core",
+      "fitness": 1.2047645939245366,
+      "q": 71.60385490488278,
+      "k": 65.58919550656466,
+      "fe": 1793,
+      "cpu_limit": 25,
+      "cpu_used": 14.34375,
+      "wall_used": 41.0075336,
+      "fe_delay_s": 0.005,
+      "SA_iterations": 160581,
+      "SA_proposals": 160581,
+      "SA_iter_s": 15202.9,
+      "local_samples": 22517,
+      "eval_calls": 116,
+      "solver_stderr": "[hybrid-sa-2opt] FE=1793/12000, best_actual=1.2047646, SA_iterations=160581, SA_proposals=160581, SA_iter_s=15202.9, local_samples=22517, eval_calls=116, CPU=14.344s, wall=41.001s, scenarios=1, extra_sla=0",
+      "metrics": {
+        "makespan": 1837.0,
+        "cost": 7439.32,
+        "di": 0.37289742909725065,
+        "avg_rt": 638.6779166666666,
+        "sla": 0.11029587847266836,
+        "sla_violations": 51,
+        "avg_tardiness": 34.27604666666666,
+        "penalty": 0.0
+      },
+      "components": {
+        "makespan": 0.4745000268604136,
+        "cost": 0.6598860606125977,
+        "imbalance": 0.03728974290972507,
+        "sla": 0.03308876354180051,
+        "penalty": 0.0
+      },
+      "checkpoints": {
+        "10%": 1.2201310575205917,
+        "25%": 1.2047645939245366,
+        "50%": 1.2047645939245366
+      }
+    }
+  ]
+}
