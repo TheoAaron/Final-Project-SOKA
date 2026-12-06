@@ -2,11 +2,19 @@
 
 ## Core method
 The solver is a hybrid of constructive scheduling heuristics, simulated
-annealing (SA), 2-opt queue reversals, and evaluator-guided local search.
+annealing (SA), 2-opt queue reversals, Moore-Hodgson (MH) queue repair, and
+evaluator-guided local search.
 EDD-MCT is evaluated first. Min-Min and long-job, slack, and cost-aware
 dispatching schedules provide diverse seeds. SA starts from the best seed under
 the current surrogate objective and explores eligible-VM relocation, RAM-safe
 cross-VM swaps, short queue reversals, adjacent swaps, and small Or-opt moves.
+With the adopted R1 defaults, it also considers MH repairs: on a selected VM,
+EDD order is repaired by deferring the longest estimated job whenever the
+estimated schedule misses a due date. A pessimism factor `rho` scales estimated
+durations; the solver compares `rho` values 1.0, 1.15, 1.3, and 1.5 using
+actual evaluator fitness, then uses the best one to reorder seeds and generate
+repairs. The MH single-machine result is an approximation for a multi-core VM,
+not an optimality guarantee for the full scheduling problem.
 
 The SA initial temperature is measured from 300 sampled uphill changes:
 `T0 = median(uphill_delta) / 1.2`. Geometric cooling is based on elapsed CPU
@@ -35,12 +43,12 @@ submitted schedule consumes one FE; duplicate queue orders are filtered before
 submission. The solver returns the best feasible schedule observed by the
 actual evaluator.
 
-Optional experiments in `run_all.py` enable three lognormal duration scenarios
-(`p5`), an extra SLA-ranking weight of 0.3 (`p6`), or disable queue-order
-moves (`no2opt`). The production defaults leave P5 and P6 disabled unless
-multi-seed results justify adopting them. There is no learned residual model:
-the previous five-feature regression was not sufficiently supported by
-controlled ablation evidence.
+Optional experiments in `run_all.py` include reducing SA to 12% of remaining
+CPU (`r2`), evaluator-guided Metropolis/ILS (`r4`), and the analytic risk
+objective (`r5`). The five-seed gate adopted R1 only: R2 gained just 0.47 total
+points over R1, and R4 scored 1.79 points lower; R5 was consequently skipped.
+Scenario noise (`p5`), extra SLA weight (`p6`), and the learned residual model
+are not enabled by default.
 
 ## Constraints and objective
 - **RAM:** seed construction and relocation use `problem.eligible_vms(i)`;
@@ -59,16 +67,18 @@ controlled ablation evidence.
 
 ## Runtime and validation
 The solver uses both CPU and wall-clock guards: at most 88% of `cpu_limit_s`
-and 82% of `time_limit_s`. Local tests can emulate 5 ms of overhead per FE;
-this is an approximation, not a measurement of every judge environment.
+and 82% of `time_limit_s`. The v2 sweep emulates task-scaled FE delay; it is
+an approximation, not a measurement of every judge environment.
 `run_all.py` uses the public `Problem` API and local Oracle in-process. It can
 verify feasibility and actual fitness, but does not verify the official
 subprocess/sandbox protocol on Windows.
 
 The algorithm is stochastic and heuristic; it has no global-optimum guarantee.
-Scenario and SLA-weight experiments are retained only if five-seed results
-improve aggregate score without materially harming stability. No score or
-hidden-instance performance is guaranteed.
+Five-seed public-instance results improved from 79.35 to 83.95 total points
+and from 90.15 to 96.90 stability for R1 versus baseline. This is not a
+guarantee on hidden instances or the unavailable H-* graded set. The local
+runner uses the Oracle in-process and does not validate the official judge
+subprocess protocol on Windows.
 
 ## AI-use declaration
 Copilot assisted with reading the kit and handout, designing and implementing

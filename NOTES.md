@@ -269,4 +269,63 @@ Validation:
 
 ## Fase 6 - documentation
 `STRATEGY_CARD.md` explains the algorithm and AI-use declaration.
-`EXPLAIN.md` contains a code map and 15 oral-exam questions/answers.
+`EXPLAIN.md` contains a code map and 16 oral-exam questions/answers.
+
+## Fase 7 - handout v2 adoption and final validation
+
+The preceding phases record the earlier core solver and remain historical.
+For handout v2, the five-seed sweep on the six available public instances was
+rerun using task-scaled FE delay (4.5 ms at 300 tasks, 7.5 ms at 500, 9 ms at
+600, and 13 ms at 800). The accepted production configuration is R1:
+Moore-Hodgson (MH) queue repairs, a 45% nominal SA allocation, no ILS, no
+analytic-risk objective, and no scenario noise. The guard remains 88% CPU and
+82% wall time.
+
+| Variant | Q | S | E | K | Total | Relative to prior stage | Gate |
+|---|---:|---:|---:|---:|---:|---|---|
+| Baseline | 80.43 | 90.15 | 76.72 | 70.43 | 79.35 | Reference | — |
+| R1 | 84.76 | 96.90 | 81.91 | 74.14 | 83.95 | +4.61 total, +6.75 S vs baseline | Adopt |
+| R2 | 85.14 | 99.58 | 82.78 | 73.11 | 84.42 | +0.47 total vs R1 | Reject: below +1.0 |
+| R4 | 83.09 | 97.31 | 80.22 | 70.29 | 82.16 | -1.79 total vs R1 | Reject |
+
+R5 was skipped because R4 did not pass. The per-instance R1 results and its
+resource/improvement telemetry are:
+
+| Instance | Q | S | E | K | Total | Mean FE | Mean CPU s | Max wall s | Mean SA iterations | Improving FE mean (%) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| P-G-N | 79.17 | 100.00 | 78.37 | 69.41 | 79.67 | 1,849 | 13.44 | 41.23 | 127,572 | 55.8 (3.02%) |
+| P-G-T | 82.33 | 100.00 | 76.62 | 71.36 | 81.59 | 1,037 | 8.98 | 24.71 | 93,954 | 49.6 (4.79%) |
+| P-R-N | 80.89 | 89.94 | 78.66 | 78.53 | 81.11 | 2,929 | 22.07 | 65.85 | 191,678 | 138.8 (4.74%) |
+| P-R-T | 86.67 | 100.00 | 83.29 | 71.50 | 85.22 | 1,725 | 15.42 | 41.10 | 146,757 | 23.6 (1.37%) |
+| P-S-N | 85.92 | 100.00 | 85.86 | 72.66 | 85.33 | 1,857 | 13.33 | 41.25 | 135,585 | 25.0 (1.34%) |
+| P-S-T | 93.60 | 91.47 | 88.65 | 81.37 | 90.81 | 1,032 | 9.01 | 24.73 | 103,201 | 29.6 (2.85%) |
+
+An improving FE means the evaluator produced a new global best actual fitness.
+All result files are in `Output-v2/`; filenames use `delay-taskscaled` to
+identify the per-instance delay model. The runner now reports evaluator wall
+time, CPU outside evaluation, FE improvement count/rate, and correct delay
+labels. It calls the public Oracle in-process, not the official judge
+subprocess.
+
+The R3 local probe measured 15.60, 15.63, 15.56, and 15.58 ms/FE for batches
+1/16/64/256, respectively. Since batching did not reduce local per-FE latency,
+the existing adaptive 8/16 batch sizes were retained; judge IPC behavior still
+requires an official Test run.
+
+Final validation:
+- `validate_incremental.py`: 492, 470, and 480 valid moves were applied on
+  P-G-T, P-R-T, and P-S-T. Maximum incremental-score disagreement with the SDK
+  surrogate was below 8.9e-16; checked moves maintained RAM eligibility and
+  sampled undo operations restored their original state.
+- `validate_scale.py`: synthetic 1,000-task / 64-VM R4 run was feasible,
+  performed 492 SA proposals and 72 FE, and used 2.64/3 s CPU and 4.66/6 s
+  wall with 16 ms emulated FE delay.
+- `py_compile` passed for the solver, runner, and three `Output-v2` scripts;
+  Pylance reported no syntax errors in `program.py` or `run_all.py`.
+- A default-options P-G-T smoke test returned a RAM-feasible schedule, used
+  1,500 FE, and reached actual fitness 1.13451934 (seed 7).
+
+These are heuristic results, not proofs of optimality. The kit lacks the
+handout's H-* graded instances, and the official submission protocol was not
+validated locally. No 90-point target or hidden-instance performance is
+promised.

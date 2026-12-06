@@ -13,28 +13,35 @@
    configured cap penalties.
 3. **`_edd_mct`, `_min_min`, `_greedy_variant`** build EDD-MCT, Min-Min, and
    long-job, slack, and cost-aware seeds. Initial placements use eligible VMs.
-4. **`_random_move`, `_apply_move`, `_undo_move`** implement relocation, a
-   RAM-safe cross-VM swap, short 2-opt reversal, adjacent swap, and small
-   Or-opt. Only affected queue copies and component values are kept in the
-   undo record.
-5. **`_urgent_tasks`** precomputes the urgent task subset once. `_scenario_lengths`
+4. **`_moore_hodgson_order`** orders one VM queue by EDD and defers the longest
+   estimated job whenever a due date is missed. `rho` scales estimated
+   durations to account for their observed optimism; the solver tests
+   `{1.0, 1.15, 1.3, 1.5}` with actual FE and keeps the best. This classical
+   single-machine heuristic is only an approximation for a multi-core VM.
+5. **`_random_move`, `_apply_move`, `_undo_move`** implement relocation, a
+   RAM-safe cross-VM swap, short 2-opt reversal, adjacent swap, small Or-opt,
+   and MH repair on a single VM. Only affected queue copies and component
+   values are kept in the undo record.
+6. **`_urgent_tasks`** precomputes the urgent task subset once. `_scenario_lengths`
    creates optional fixed duration scenarios for the P5 experiment; production
    defaults to the original estimate only.
-6. **`solve` initial phase** evaluates EDD first, screens a small EDD
-   neighborhood, and evaluates up to three alternative heuristic seeds.
+7. **`solve` initial phase** evaluates EDD first, screens a small EDD
+   neighborhood, evaluates up to three alternative heuristic seeds, and
+   evaluates the MH rho candidates. R1 defaults to MH enabled.
    It starts SA from the best seed under the selected surrogate objective.
-7. **SA calibration and loop** sample 300 moves for uphill deltas, set
+8. **SA calibration and loop** sample 300 moves for uphill deltas, set
    `T0=median/1.2`, and cool geometrically to `0.02*T0` according to elapsed
    CPU time. SA acceptance compares the same raw surrogate objective on both
-   sides. It does not call the evaluator on every proposal.
-8. **Evaluator call site:** `submit()` invokes `evaluate(schedules)`. Each
+   sides. MH repair is one of its possible queue moves; SA does not call the
+   evaluator on every proposal.
+9. **Evaluator call site:** `submit()` invokes `evaluate(schedules)`. Each
    schedule costs one FE, regardless of batch size. `evaluated` stores
    per-VM queue-order keys so the same schedule is not resubmitted.
-9. **Evaluator-guided local search** uses remaining time to sample 200
+10. **Evaluator-guided local search** uses remaining time to sample 200
    candidates for tight budgets or 120 for normal budgets around the best
    actual schedule. It evaluates up to 8 or 16 candidates: the best surrogate
    candidates plus random exploration.
-10. **Runtime guards and return:** search stops at 88% CPU or 82% wall time.
+11. **Runtime guards and return:** search stops at 88% CPU or 82% wall time.
     The returned schedule is the best feasible schedule observed through
     evaluator results (or the SDK's best schedule if a budget exception occurs).
 
@@ -49,20 +56,24 @@
   especially important when surrogate ranking is noisy.
 - Short queue reversals (2–8 tasks), late-task queue preference, adjacent
   swaps, and Or-opt are intended to make 2-opt changes locally meaningful.
-- P5's fixed lognormal scenarios and P6's extra SLA weight are experiments, not
-  production defaults unless multi-seed score evidence supports them.
+- R1 is the adopted default. R2's 12% SA allocation did not improve total by
+  the required 1.0 point over R1; R4's ILS/Metropolis decreased total by 1.79
+  points. R5's analytic-risk variant was not run after R4 failed gating.
+- P5's fixed lognormal scenarios and P6's extra SLA weight remain disabled.
 - Five-feature residual regression was removed: it had weak, uncontrolled
   ablation evidence and added ranking instability.
-- A 5 ms/FE delay in `run_all.py` is an explicit overhead model. It is not a
-  guarantee that the server judge has exactly that latency.
+- `run_all.py` can use task-scaled emulated evaluator delay. This is not a
+  measurement or guarantee of server-side latency.
 
 ## What is not proved locally
-The in-process runner uses the public `Problem` API and local Oracle; it can
-measure actual fitness, FE, checkpoints, and feasibility. It does not exercise
-the official sandbox protocol on this Windows host, and local public results
-do not establish hidden-instance performance or global optimality.
+The five-seed public-instance average was 83.95 total and 96.90 stability for
+R1, versus 79.35 and 90.15 for baseline. The in-process runner uses the public
+`Problem` API and local Oracle; it can measure actual fitness, FE, checkpoints,
+and feasibility. It does not exercise the official sandbox protocol on this
+Windows host, and local public results do not establish hidden-instance
+performance or global optimality.
 
-## 15 oral-exam questions and answers
+## 16 oral-exam questions and answers
 
 1. **What algorithm does the solver use?**  
    Constructive EDD/Min-Min-style heuristics seed simulated annealing. SA uses
@@ -115,19 +126,30 @@ do not establish hidden-instance performance or global optimality.
     It reverses a short contiguous segment in a single VM queue. Unlike TSP,
     it changes task execution order and SLA, not travel distance.
 
-12. **How is RAM feasibility maintained?**  
+12. **What does Moore-Hodgson do, and why use `rho`?**
+
+   It begins with EDD order and, when estimated completion exceeds a deadline,
+   defers the longest estimated task. Since estimated durations can be
+   optimistic, `rho` scales them pessimistically; candidate values are chosen
+   by actual FE, not by assuming one scale is universally best.
+
+13. **How is RAM feasibility maintained?**
+
     Relocation destinations come from `eligible_vms`. A swap is accepted only
     if each task is eligible on the other's VM. Order-only moves keep the same
     assignments.
 
-13. **Is a cost cap a hard constraint?**  
+14. **Is a cost cap a hard constraint?**
+
     No. When the instance defines one, over-cap cost adds the official penalty
     to the objective. The evaluator remains the authority on feasibility.
 
-14. **What runtime limits are enforced?**  
+15. **What runtime limits are enforced?**
+
     The solver guards at 88% of CPU and 82% of wall time, leaving margin for
     output and harness overhead. Local FE-delay emulation is approximate.
 
-15. **Is the returned schedule guaranteed optimal?**  
+16. **Is the returned schedule guaranteed optimal?**
+
     No. It is the best feasible schedule evaluated before the budget or time
     guard stops the heuristic. A better schedule may exist.

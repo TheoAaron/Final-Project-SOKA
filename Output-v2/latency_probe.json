@@ -1,0 +1,38 @@
+[
+  {
+    "batch_size": 1,
+    "FE": 256,
+    "calls": 256,
+    "total_wall_s": 3.9931838999999987,
+    "mean_ms_per_call": 15.598374609374995,
+    "mean_ms_per_FE": 15.598374609374995,
+    "timing_scope": "local Python Oracle + emulated 9 ms/FE; excludes judge IPC"
+  },
+  {
+    "batch_size": 16,
+    "FE": 256,
+    "calls": 16,
+    "total_wall_s": 4.0019723,
+    "mean_ms_per_call": 250.12326875000002,
+    "mean_ms_per_FE": 15.632704296875001,
+    "timing_scope": "local Python Oracle + emulated 9 ms/FE; excludes judge IPC"
+  },
+  {
+    "batch_size": 64,
+    "FE": 256,
+    "calls": 4,
+    "total_wall_s": 3.9845527999999995,
+    "mean_ms_per_call": 996.1381999999999,
+    "mean_ms_per_FE": 15.564659374999998,
+    "timing_scope": "local Python Oracle + emulated 9 ms/FE; excludes judge IPC"
+  },
+  {
+    "batch_size": 256,
+    "FE": 256,
+    "calls": 1,
+    "total_wall_s": 3.988664400000001,
+    "mean_ms_per_call": 3988.664400000001,
+    "mean_ms_per_FE": 15.580720312500004,
+    "timing_scope": "local Python Oracle + emulated 9 ms/FE; excludes judge IPC"
+  }
+]

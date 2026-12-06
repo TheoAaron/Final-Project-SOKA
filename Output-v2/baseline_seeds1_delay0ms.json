@@ -1,0 +1,82 @@
+{
+  "overall": {
+    "Q": 82.25817661159175,
+    "S": 100.0,
+    "E": 74.14008164951946,
+    "K": 70.16747044047378,
+    "total": 81.00103878045404
+  },
+  "summary": [
+    {
+      "instance": "P-G-T",
+      "fitness_median": 1.1491909547611907,
+      "fitness_mean": 1.1491909547611907,
+      "fitness_cv_percent": 0.0,
+      "Q": 82.25817661159175,
+      "S": 100.0,
+      "E": 74.14008164951946,
+      "K": 70.16747044047378,
+      "total": 81.00103878045404,
+      "FE_mean": 1500,
+      "CPU_mean_s": 9.34375,
+      "CPU_max_s": 9.34375,
+      "wall_max_s": 9.410639699999999,
+      "SA_iterations_mean": 97334,
+      "SA_iter_s_mean": 16611.7,
+      "improving_FE_mean": 63,
+      "improving_FE_pct_mean": 4.2,
+      "eval_calls_mean": 206,
+      "eval_wall_s_mean": 0.483,
+      "cpu_outside_eval_s_mean": 9.016
+    }
+  ],
+  "runs": [
+    {
+      "instance": "P-G-T",
+      "seed": 1,
+      "variant": "baseline",
+      "fitness": 1.1491909547611907,
+      "q": 82.25817661159175,
+      "k": 70.16747044047378,
+      "fe": 1500,
+      "cpu_limit": 15,
+      "cpu_used": 9.34375,
+      "wall_used": 9.410639699999999,
+      "fe_delay_s": 0.0,
+      "SA_iterations": 97334,
+      "SA_proposals": 97334,
+      "SA_iter_s": 16611.7,
+      "local_samples": 40400,
+      "eval_calls": 206,
+      "eval_wall_s": 0.483,
+      "eval_cpu_s": 0.328,
+      "cpu_outside_eval_s": 9.016,
+      "improving_FE": 63,
+      "improving_FE_pct": 4.2,
+      "rho": 1.0,
+      "solver_stderr": "[hybrid-sa-2opt] FE=1500/1500, best_actual=1.149, SA_iterations=97334, SA_proposals=97334, SA_iter_s=16611.7, local_samples=40400, eval_calls=206, eval_wall_s=0.483, eval_cpu_s=0.328, cpu_outside_eval_s=9.016, improving_FE=63, improving_FE_pct=4.20, rho=1.00, CPU=9.344s, wall=9.409s, scenarios=1, extra_sla=0",
+      "metrics": {
+        "makespan": 1795.5,
+        "cost": 3816.4799999999996,
+        "di": 0.2744368211994111,
+        "avg_rt": 635.2891666666667,
+        "sla": 0.08358209969816184,
+        "sla_violations": 20,
+        "avg_tardiness": 23.84366,
+        "penalty": 0.0
+      },
+      "components": {
+        "makespan": 0.44582421502476366,
+        "cost": 0.6508484277070374,
+        "imbalance": 0.02744368211994111,
+        "sla": 0.025074629909448552,
+        "penalty": 0.0
+      },
+      "checkpoints": {
+        "10%": 1.203327008571399,
+        "25%": 1.173277168038674,
+        "50%": 1.159140217994253
+      }
+    }
+  ]
+}

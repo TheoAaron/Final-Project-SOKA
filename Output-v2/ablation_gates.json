@@ -1,0 +1,26 @@
+[
+  {
+    "Variant": "r1",
+    "Previous": 79.34786881555404,
+    "Total": 83.95484790494947,
+    "Gain": 4.606979089395438,
+    "StabilityDelta": 6.751503547235117,
+    "Passed": true
+  },
+  {
+    "Variant": "r2",
+    "Previous": 83.95484790494947,
+    "Total": 84.42256372459731,
+    "Gain": 0.46771581964783593,
+    "StabilityDelta": 2.6771307018741197,
+    "Passed": false
+  },
+  {
+    "Variant": "r4",
+    "Previous": 83.95484790494947,
+    "Total": 82.16220073294946,
+    "Gain": -1.7926471720000166,
+    "StabilityDelta": 0.4067383579232313,
+    "Passed": false
+  }
+]

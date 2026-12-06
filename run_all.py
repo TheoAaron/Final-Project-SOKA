@@ -86,6 +86,36 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
     wall_start = time.perf_counter()
     logs = StringIO()
     variants = {
+        "baseline": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": False,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+        },
+        "r1": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+        },
+        "r2": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.12, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+        },
+        "r4": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.12, "evaluator_ils": True,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+        },
+        "r5": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.12, "evaluator_ils": True,
+            "risk_sigma": 0.3, "risk_kappa": 1.0,
+        },
         "core": {"noise_scenarios": 0, "sla_extra_weight": 0.0, "disable_two_opt": False},
         "p5": {"noise_scenarios": 3, "sla_extra_weight": 0.0, "disable_two_opt": False},
         "p6": {"noise_scenarios": 0, "sla_extra_weight": 0.3, "disable_two_opt": False},
@@ -117,7 +147,9 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
     numeric = {
         key: (float(value) if "." in value else int(value))
         for key, value in re.findall(
-            r"(SA_iterations|SA_proposals|SA_iter_s|local_samples|eval_calls)=([0-9.]+)",
+            r"(SA_iterations|SA_proposals|SA_iter_s|local_samples|eval_calls|"
+            r"eval_wall_s|eval_cpu_s|cpu_outside_eval_s|improving_FE|"
+            r"improving_FE_pct|rho)=([0-9.]+)",
             log,
         )
     }
@@ -138,6 +170,12 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
         "SA_iter_s": numeric.get("SA_iter_s", 0.0),
         "local_samples": numeric.get("local_samples", 0),
         "eval_calls": numeric.get("eval_calls", 0),
+        "eval_wall_s": numeric.get("eval_wall_s", 0.0),
+        "eval_cpu_s": numeric.get("eval_cpu_s", 0.0),
+        "cpu_outside_eval_s": numeric.get("cpu_outside_eval_s", 0.0),
+        "improving_FE": numeric.get("improving_FE", 0),
+        "improving_FE_pct": numeric.get("improving_FE_pct", 0.0),
+        "rho": numeric.get("rho", 1.0),
         "solver_stderr": log.strip(),
         "metrics": result.metrics,
         "components": components,
@@ -153,20 +191,33 @@ def main():
     parser.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3, 4, 5])
     parser.add_argument("--instances", nargs="+",
                         default=["P-G-N", "P-G-T", "P-R-N", "P-R-T", "P-S-N", "P-S-T"])
-    parser.add_argument("--variant", choices=["core", "p5", "p6", "p5-p6", "no2opt"],
+    parser.add_argument("--variant", choices=[
+        "baseline", "r1", "r2", "r4", "r5",
+        "core", "p5", "p6", "p5-p6", "no2opt",
+    ],
                         default="core")
     parser.add_argument("--fe-delay-ms", type=float, default=5.0)
+    parser.add_argument("--realistic-fe-delay", action="store_true")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "Output")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     all_rows = []
     summary_rows = []
     delay_s = max(0.0, args.fe_delay_ms) / 1000.0
-    print(f"variant={args.variant} seeds={args.seeds} FE delay={args.fe_delay_ms:g}ms")
-    print("instance  median fitness [random / heuristic / GA / BKS]   Q  S  E  K  total   FE    CPU   wall-max   SA it/s")
+    print(f"variant={args.variant} seeds={args.seeds} "
+          f"FE delay={'task-scaled' if args.realistic_fe_delay else f'{args.fe_delay_ms:g}ms'}")
+    print("instance  median fitness [random / heuristic / GA / BKS]   Q  S  E  K  total   FE    CPU   wall-max   SA it/s  FE-improve")
     for code in args.instances:
+        instance_path = KIT / "instances" / f"{code}.json"
+        instance_public = json.loads(instance_path.read_text(encoding="utf-8"))
+        task_count = len(instance_public["tasks"])
+        instance_delay_s = (
+            0.016 if task_count >= 1000 else 0.013 if task_count >= 800
+            else 0.009 if task_count >= 600 else 0.0075 if task_count >= 500
+            else 0.0045 if task_count >= 300 else delay_s
+        ) if args.realistic_fe_delay else delay_s
         rows = [
-            run_one(KIT / "instances" / f"{code}.json", seed, delay_s, args.variant)
+            run_one(instance_path, seed, instance_delay_s, args.variant)
             for seed in args.seeds
         ]
         all_rows.extend(rows)
@@ -189,7 +240,8 @@ def main():
               f"{statistics.mean(row['fe'] for row in rows):5.0f} "
               f"{statistics.mean(row['cpu_used'] for row in rows):6.2f} "
               f"{max(row['wall_used'] for row in rows):9.2f} "
-              f"{statistics.mean(row['SA_iter_s'] for row in rows):7.1f}")
+              f"{statistics.mean(row['SA_iter_s'] for row in rows):7.1f} "
+              f"{statistics.mean(row['improving_FE_pct'] for row in rows):8.2f}%")
         print(f"  CV={100*cv:.3f}% mean fitness={mean:.6f}; "
               f"CPU max/limit={max(row['cpu_used'] for row in rows):.2f}/"
               f"{rows[0]['cpu_limit']:.0f}s; wall max/limit={max(row['wall_used'] for row in rows):.2f}/"
@@ -209,6 +261,12 @@ def main():
               + ", ".join(f"{key}={value:.5g}" for key, value in components.items()))
         print(f"  CPU: mean={statistics.mean(row['cpu_used'] for row in rows):.2f}s "
               f"/ limit={rows[0]['cpu_limit']}s")
+        print(f"  FE improvements: mean={statistics.mean(row['improving_FE'] for row in rows):.1f} "
+              f"({statistics.mean(row['improving_FE_pct'] for row in rows):.2f}%); "
+              f"SA proposals mean={statistics.mean(row['SA_iterations'] for row in rows):.0f}; "
+              f"evaluator wall mean={statistics.mean(row['eval_wall_s'] for row in rows):.2f}s; "
+              f"CPU outside evaluator mean="
+              f"{statistics.mean(row['cpu_outside_eval_s'] for row in rows):.2f}s")
         summary_rows.append({
             "instance": code,
             "fitness_median": statistics.median(fits),
@@ -221,6 +279,13 @@ def main():
             "wall_max_s": max(row["wall_used"] for row in rows),
             "SA_iterations_mean": statistics.mean(row["SA_iterations"] for row in rows),
             "SA_iter_s_mean": statistics.mean(row["SA_iter_s"] for row in rows),
+            "improving_FE_mean": statistics.mean(row["improving_FE"] for row in rows),
+            "improving_FE_pct_mean": statistics.mean(row["improving_FE_pct"] for row in rows),
+            "eval_calls_mean": statistics.mean(row["eval_calls"] for row in rows),
+            "eval_wall_s_mean": statistics.mean(row["eval_wall_s"] for row in rows),
+            "cpu_outside_eval_s_mean": statistics.mean(
+                row["cpu_outside_eval_s"] for row in rows
+            ),
         })
     overall = {
         key: statistics.mean(row[key] for row in summary_rows)
@@ -228,7 +293,9 @@ def main():
     }
     print("overall mean across instances: "
           + ", ".join(f"{key}={value:.2f}" for key, value in overall.items()))
-    prefix = f"{args.variant}_seeds{'-'.join(map(str, args.seeds))}_delay{args.fe_delay_ms:g}ms"
+    delay_label = "taskscaled" if args.realistic_fe_delay \
+        else f"{args.fe_delay_ms:g}ms"
+    prefix = f"{args.variant}_seeds{'-'.join(map(str, args.seeds))}_delay{delay_label}"
     (args.output_dir / f"{prefix}.json").write_text(
         json.dumps({"overall": overall, "summary": summary_rows, "runs": all_rows}, indent=2),
         encoding="utf-8",
@@ -236,7 +303,8 @@ def main():
     columns = [
         "instance", "seed", "variant", "fitness", "q", "k", "fe", "cpu_used",
         "wall_used", "SA_iterations", "SA_proposals", "SA_iter_s", "local_samples",
-        "eval_calls", "fe_delay_s",
+        "eval_calls", "eval_wall_s", "eval_cpu_s", "cpu_outside_eval_s",
+        "improving_FE", "improving_FE_pct", "rho", "fe_delay_s",
     ]
     with (args.output_dir / f"{prefix}.csv").open("w", encoding="utf-8", newline="") as stream:
         import csv
