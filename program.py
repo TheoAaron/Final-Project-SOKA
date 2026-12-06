@@ -7,6 +7,8 @@ import statistics
 import sys
 import time
 
+import numpy as np
+
 from soka_sdk import BudgetExhausted, run
 
 
@@ -19,7 +21,10 @@ EXPERIMENT_OPTIONS = {
     "evaluator_ils": False,
     "risk_sigma": 0.0,
     "risk_kappa": 1.0,
+    "use_clh": False,
+    "online_refit": False,
 }
+LAST_CALIBRATION = {}
 
 
 def _queues(assign, prio, m):
@@ -306,22 +311,24 @@ def _greedy_variant(problem, mode):
     return _normalize(assign, prio, m)
 
 
-def _urgent_tasks(problem):
+def _urgent_tasks(problem, lengths=None):
     """Precompute SLA-sensitive choices once; proposal generation must be cheap."""
     if problem.deadline is None:
         return list(range(problem.n))
+    task_lengths = lengths if lengths is not None else problem.est_length
     return sorted(
         range(problem.n),
-        key=lambda i: problem.deadline[i] / max(problem.est_length[i], 1.0),
+        key=lambda i: problem.deadline[i] / max(task_lengths[i], 1.0),
     )[:max(1, problem.n // 8)]
 
 
-def _moore_hodgson_order(problem, tasks_on_vm, vm, rho):
+def _moore_hodgson_order(problem, tasks_on_vm, vm, rho, lengths=None):
     """EDD order with the longest estimated task deferred when a due date is missed."""
     if not tasks_on_vm:
         return []
     if problem.deadline is None:
         return list(tasks_on_vm)
+    task_lengths = lengths if lengths is not None else problem.est_length
     effective_speed = problem.mips[vm] * problem.pes[vm]
     ordered = sorted(tasks_on_vm, key=lambda task: (problem.deadline[task], task))
     kept = []
@@ -329,7 +336,7 @@ def _moore_hodgson_order(problem, tasks_on_vm, vm, rho):
     total = 0.0
     deferred = []
     for task in ordered:
-        duration = rho * problem.est_length[task] / effective_speed
+        duration = rho * task_lengths[task] / effective_speed
         kept.append(task)
         heapq.heappush(longest_heap, (-duration, task))
         total += duration
@@ -347,7 +354,7 @@ def _mh_reordered_state(state, rho):
     candidate = state.clone()
     for vm, queue in enumerate(candidate.queues):
         candidate.queues[vm] = _moore_hodgson_order(
-            candidate.problem, queue, vm, rho
+            candidate.problem, queue, vm, rho, candidate.lengths[0]
         )
     candidate.recompute(range(candidate.problem.m))
     return candidate
@@ -554,11 +561,372 @@ def _scenario_lengths(problem, count, rng):
     return lengths
 
 
+def _batch_model(problem, assignments, priorities, lengths, with_jacobian=False):
+    """Vectorized fitness and analytic length Jacobian for a batch of schedules."""
+    assignments = np.asarray(assignments, dtype=np.int64)
+    priorities = np.asarray(priorities, dtype=float)
+    lengths = np.asarray(lengths, dtype=float)
+    sample_count, task_count = assignments.shape
+    if task_count != problem.n or priorities.shape != assignments.shape \
+            or lengths.shape != (problem.n,):
+        raise ValueError("calibration model received inconsistent array shapes")
+    if np.any(assignments < 0) or np.any(assignments >= problem.m):
+        raise ValueError("calibration assignments contain an invalid VM")
+    task_ram = np.asarray(problem.ram_req, dtype=np.int64)
+    vm_ram = np.asarray(problem.ram, dtype=np.int64)
+    if np.any(task_ram[None, :] > vm_ram[assignments]):
+        raise ValueError("calibration assignments violate RAM eligibility")
+
+    vm_pes = np.asarray(problem.pes, dtype=np.int64)
+    vm_mips = np.asarray(problem.mips, dtype=float)
+    vm_rates = np.asarray(problem.rate, dtype=float)
+    core_count = int(vm_pes.max())
+    core_valid = np.arange(core_count)[None, :] < vm_pes[:, None]
+    rows = np.arange(sample_count)
+    task_ids = np.broadcast_to(np.arange(problem.n), assignments.shape)
+    order = np.lexsort((task_ids, priorities, assignments), axis=1)
+    durations = lengths[None, :] / vm_mips[assignments]
+    vm_offsets = rows[:, None] * problem.m + assignments
+    busy = np.bincount(
+        vm_offsets.ravel(), weights=durations.ravel(),
+        minlength=sample_count * problem.m,
+    ).reshape(sample_count, problem.m) / vm_pes[None, :]
+    ordered_vms = assignments[rows[:, None], order]
+    ordered_durations = durations[rows[:, None], order]
+    cumulative = np.cumsum(ordered_durations, axis=1)
+    starts = np.empty_like(ordered_vms, dtype=bool)
+    starts[:, 0] = True
+    starts[:, 1:] = ordered_vms[:, 1:] != ordered_vms[:, :-1]
+    positions = np.broadcast_to(np.arange(problem.n), order.shape)
+    segment_starts = np.maximum.accumulate(
+        np.where(starts, positions, 0), axis=1
+    )
+    rank_in_vm = positions - segment_starts
+    segment_offset = cumulative[rows[:, None], segment_starts] \
+        - ordered_durations[rows[:, None], segment_starts]
+    finish = np.empty((sample_count, problem.n), dtype=float)
+    finish[rows[:, None], order] = cumulative - segment_offset
+    task_cores = np.zeros((sample_count, problem.n), dtype=np.int64)
+    end_free = np.zeros((sample_count, problem.m, core_count), dtype=float)
+    single_vms = np.flatnonzero(vm_pes == 1)
+    end_free[:, single_vms, 0] = busy[:, single_vms]
+    max_queue = int(rank_in_vm.max()) + 1
+    vm_tasks = np.full(
+        (sample_count, problem.m, max_queue), -1, dtype=np.int32
+    )
+    vm_tasks[rows[:, None], ordered_vms, rank_in_vm] = order
+    vm_free = np.zeros((sample_count, problem.m, core_count), dtype=float)
+    for rank in range(max_queue):
+        tasks = vm_tasks[:, :, rank]
+        active = (tasks >= 0) & (vm_pes[None, :] > 1)
+        active_rows, active_vms = np.nonzero(active)
+        if active_rows.size == 0:
+            continue
+        active_tasks = tasks[active_rows, active_vms]
+        available = vm_free[active_rows, active_vms]
+        valid = core_valid[active_vms]
+        cores = np.argmin(np.where(valid, available, np.inf), axis=1)
+        vm_free[active_rows, active_vms, cores] += (
+            lengths[active_tasks] / vm_mips[active_vms]
+        )
+        finish[active_rows, active_tasks] = vm_free[
+            active_rows, active_vms, cores
+        ]
+        task_cores[active_rows, active_tasks] = cores
+    end_free[:, vm_pes > 1, :] = vm_free[:, vm_pes > 1, :]
+    mean_load = busy.mean(axis=1)
+    max_load = busy.max(axis=1)
+    min_load = busy.min(axis=1)
+    imbalance = np.divide(
+        max_load - min_load, mean_load,
+        out=np.zeros_like(mean_load), where=mean_load > 0.0,
+    )
+    makespan = finish.max(axis=1)
+    cost = (durations * vm_rates[assignments]).sum(axis=1)
+    finish_sum = finish.sum(axis=1)
+    sla = np.zeros(sample_count, dtype=float)
+    lateness = None
+    if problem.deadline is not None:
+        deadlines = np.asarray(problem.deadline, dtype=float)
+        lateness = finish - deadlines[None, :]
+        tardiness = np.maximum(0.0, lateness).sum(axis=1)
+        late_count = (lateness > 0.05).sum(axis=1)
+        sla = tardiness / problem.n / problem.bounds["makespan_norm"] \
+            + late_count / problem.n
+
+    weights = problem.weights
+    makespan_norm = problem.bounds["makespan_norm"]
+    cost_norm = problem.bounds["cost_norm"]
+    fitness = (
+        weights["makespan"] * makespan / makespan_norm
+        + weights["cost"] * cost / cost_norm
+        + weights["imbalance"] * imbalance
+    )
+    if weights.get("response", 0.0):
+        fitness += weights["response"] * finish_sum / problem.n / makespan_norm
+    if problem.deadline is not None and weights.get("sla", 0.0):
+        fitness += weights["sla"] * sla
+
+    deadline_cap = problem.constraints.get("deadline_s")
+    cost_cap = problem.constraints.get("cost_max")
+    penalty = np.zeros(sample_count, dtype=float)
+    if deadline_cap:
+        penalty += np.maximum(0.0, makespan - deadline_cap) / deadline_cap
+    if cost_cap:
+        penalty += np.maximum(0.0, cost - cost_cap) / cost_cap
+    fitness += weights.get("lambda", 3.0) * penalty
+    if not with_jacobian:
+        return fitness
+
+    flat_free = np.where(
+        core_valid[None, :, :], end_free, -np.inf
+    ).reshape(sample_count, -1)
+    critical = np.argmax(flat_free, axis=1)
+    critical_vms = critical // core_count
+    critical_cores = critical % core_count
+    critical_task = (
+        (assignments == critical_vms[:, None])
+        & (task_cores == critical_cores[:, None])
+    )
+
+    selected_pes = vm_pes[assignments]
+    selected_mips = vm_mips[assignments]
+    selected_rates = vm_rates[assignments]
+    jacobian = (
+        weights["cost"] * selected_rates / selected_mips / cost_norm
+        + weights["makespan"] * critical_task / selected_mips / makespan_norm
+        + weights["imbalance"] * (
+            (
+                (assignments == busy.argmax(axis=1)[:, None]).astype(float)
+                - (assignments == busy.argmin(axis=1)[:, None]).astype(float)
+            ) / (selected_mips * selected_pes * np.maximum(mean_load[:, None], 1e-30))
+            - imbalance[:, None] / (
+                np.maximum(mean_load[:, None], 1e-30) * problem.m
+                * selected_mips * selected_pes
+            )
+        )
+    )
+    if problem.deadline is not None and weights.get("sla", 0.0):
+        group_count = problem.m * core_count
+        max_queue = int(rank_in_vm.max()) + 1
+        ordered_cores = task_cores[rows[:, None], order]
+        task_groups = ordered_vms * core_count + ordered_cores
+        group_positions = (
+            rows[:, None] * group_count + task_groups
+        ) * max_queue + rank_in_vm
+        group_size = sample_count * group_count * max_queue
+        tardy_by_rank = (lateness > 0.0)[rows[:, None], order].ravel()
+        late_suffix = np.bincount(
+            group_positions.ravel(),
+            weights=tardy_by_rank.astype(float),
+            minlength=group_size,
+        ).reshape(sample_count, group_count, max_queue)
+        late_suffix = np.cumsum(late_suffix[..., ::-1], axis=2)[..., ::-1]
+        ordered_late_downstream = late_suffix[
+            rows[:, None], task_groups, rank_in_vm
+        ]
+        late_downstream = np.empty((sample_count, problem.n), dtype=float)
+        late_downstream[rows[:, None], order] = ordered_late_downstream
+        jacobian += (
+            weights["sla"] * late_downstream
+            / (selected_mips * problem.n * makespan_norm)
+        )
+    if weights.get("response", 0.0):
+        group_count = problem.m * core_count
+        max_queue = int(rank_in_vm.max()) + 1
+        ordered_cores = task_cores[rows[:, None], order]
+        task_groups = ordered_vms * core_count + ordered_cores
+        group_positions = (
+            rows[:, None] * group_count + task_groups
+        ) * max_queue + rank_in_vm
+        group_size = sample_count * group_count * max_queue
+        downstream = np.bincount(
+            group_positions.ravel(), minlength=group_size
+        ).reshape(sample_count, group_count, max_queue)
+        downstream = np.cumsum(downstream[..., ::-1], axis=2)[..., ::-1]
+        ordered_downstream = downstream[
+            rows[:, None], task_groups, rank_in_vm
+        ]
+        downstream_count = np.empty((sample_count, problem.n), dtype=float)
+        downstream_count[rows[:, None], order] = ordered_downstream
+        jacobian += (
+            weights["response"] * downstream_count
+            / (selected_mips * problem.n * makespan_norm)
+        )
+    if deadline_cap and np.any(makespan > deadline_cap):
+        jacobian += (
+            weights.get("lambda", 3.0)
+            * (makespan > deadline_cap)[:, None] * critical_task / deadline_cap
+            / selected_mips
+        )
+    if cost_cap:
+        jacobian += (
+            weights.get("lambda", 3.0) * (cost > cost_cap)[:, None]
+            * selected_rates / selected_mips / cost_cap
+        )
+    return fitness, jacobian * np.asarray(problem.est_length)[None, :]
+
+
+def _fit_task_errors(
+    problem, records, initial_errors=None, sigma_n=1e-3, prior_sigma=0.35,
+    max_iter=12, loss="linear", cpu_deadline=None,
+):
+    """Fit relative task-length errors with damped Gauss-Newton/LM."""
+    assignments = np.asarray([record[0] for record in records], dtype=np.int64)
+    priorities = np.asarray([record[1] for record in records], dtype=float)
+    actual = np.asarray([record[2] for record in records], dtype=float)
+    errors = np.zeros(problem.n, dtype=float) if initial_errors is None \
+        else np.asarray(initial_errors, dtype=float).copy()
+    errors = np.clip(errors, -0.8, 2.0)
+    damping = 1e-3
+    iterations = 0
+
+    def objective(residual, candidate_errors):
+        scaled = residual / sigma_n
+        if loss == "huber":
+            absolute = np.abs(scaled)
+            data_loss = np.where(
+                absolute <= 1.5, 0.5 * scaled ** 2,
+                1.5 * (absolute - 0.75),
+            ).sum()
+        else:
+            data_loss = 0.5 * np.dot(scaled, scaled)
+        return float(data_loss + 0.5 * np.dot(candidate_errors, candidate_errors)
+                     / (prior_sigma ** 2))
+
+    for _ in range(max_iter):
+        if cpu_deadline is not None and time.process_time() >= cpu_deadline:
+            break
+        lengths = np.asarray(problem.est_length) * (1.0 + errors)
+        predicted, jacobian = _batch_model(
+            problem, assignments, priorities, lengths, with_jacobian=True
+        )
+        residual = actual - predicted
+        scaled = residual / sigma_n
+        if loss == "huber":
+            weights = np.minimum(
+                1.0, 1.5 / np.maximum(np.abs(scaled), 1e-30)
+            )
+        else:
+            weights = np.ones_like(scaled)
+        weighted_jacobian = jacobian * (np.sqrt(weights) / sigma_n)[:, None]
+        weighted_residual = scaled * np.sqrt(weights)
+        normal = weighted_jacobian.T @ weighted_jacobian
+        diagonal = np.diag(normal).copy()
+        normal.flat[::problem.n + 1] += 1.0 / (prior_sigma ** 2)
+        rhs = weighted_jacobian.T @ weighted_residual \
+            - errors / (prior_sigma ** 2)
+        old_loss = objective(residual, errors)
+        accepted = False
+        for _ in range(8):
+            step = np.linalg.solve(
+                normal + damping * np.diag(np.maximum(diagonal, 1e-8)), rhs
+            )
+            candidate = np.clip(errors + step, -0.8, 2.0)
+            candidate_lengths = np.asarray(problem.est_length) * (1.0 + candidate)
+            candidate_fitness = _batch_model(
+                problem, assignments, priorities, candidate_lengths
+            )
+            new_loss = objective(actual - candidate_fitness, candidate)
+            if new_loss < old_loss:
+                errors = candidate
+                damping = max(1e-8, damping / 3.0)
+                accepted = True
+                iterations += 1
+                break
+            damping = min(1e8, damping * 10.0)
+        if not accepted or np.linalg.norm(step) <= 1e-5 * (
+            1.0 + np.linalg.norm(errors)
+        ):
+            break
+    return errors, {"iterations": iterations, "damping": damping}
+
+
+def _calibration_validation(
+    problem, records, fitted_errors, cpu_deadline=None,
+    beta_values=(0.0, 0.25, 0.5, 0.75, 1.0, 1.2, 1.5),
+):
+    assignments = np.asarray([record[0] for record in records], dtype=np.int64)
+    priorities = np.asarray([record[1] for record in records], dtype=float)
+    actual = np.asarray([record[2] for record in records], dtype=float)
+    estimates = np.asarray(problem.est_length, dtype=float)
+    baseline = _batch_model(problem, assignments, priorities, estimates)
+    baseline_rmse = float(np.sqrt(np.mean((actual - baseline) ** 2)))
+    center = float(np.mean(fitted_errors))
+    best_beta, best_rmse, best_errors = 0.0, baseline_rmse, np.zeros(problem.n)
+    for beta in beta_values:
+        if cpu_deadline is not None and time.process_time() >= cpu_deadline:
+            break
+        errors = np.clip(center + beta * (fitted_errors - center), -0.8, 2.0)
+        lengths = estimates * (1.0 + errors)
+        predicted = _batch_model(problem, assignments, priorities, lengths)
+        rmse = float(np.sqrt(np.mean((actual - predicted) ** 2)))
+        if rmse < best_rmse or (beta == 0.0 and rmse == baseline_rmse):
+            best_beta, best_rmse, best_errors = beta, rmse, errors
+    accepted = baseline_rmse > 0.0 and best_rmse < 0.7 * baseline_rmse
+    if not accepted:
+        best_errors = np.zeros(problem.n)
+        best_beta = 0.0
+        best_rmse = baseline_rmse
+    return best_errors, {
+        "accepted": accepted,
+        "beta": float(best_beta),
+        "validation_rmse_before": baseline_rmse,
+        "validation_rmse_after": best_rmse,
+        "validation_gate": 0.7,
+    }
+
+
+def _calibration_plan(problem):
+    family = problem.family.casefold()
+    if family == "gocj" and problem.n >= 500 \
+            and problem.cpu_limit_s >= 10.0:
+        ratio = min(2.0, 0.30 * problem.budget / problem.n)
+        if ratio >= 1.5:
+            return ratio, 10
+    if family == "sdsc":
+        if problem.cpu_limit_s >= 10.0 \
+                and 0.30 * problem.budget >= 1.5 * problem.n:
+            return 1.5, 12
+    return None
+
+
+def _calibration_probes(problem, count, rng, eligible_vms, pfrac=0.6):
+    base_assign, _ = _greedy_variant(problem, "long")
+    priorities = list(problem.deadline) if problem.deadline is not None \
+        else list(range(problem.n))
+    schedules = []
+    seen = set()
+    attempts = 0
+    while len(schedules) < count and attempts < max(100, count * 20):
+        attempts += 1
+        assignment = list(base_assign)
+        changed = False
+        for task, old_vm in enumerate(base_assign):
+            if rng.random() >= rng.uniform(0.3 * pfrac, pfrac):
+                continue
+            targets = [vm for vm in eligible_vms[task] if vm != old_vm]
+            if targets:
+                assignment[task] = rng.choice(targets)
+                changed = True
+        key = tuple(assignment)
+        if changed and key not in seen:
+            seen.add(key)
+            schedules.append((assignment, priorities.copy()))
+    return schedules
+
+
 def solve(problem, evaluate, rng):
+    global LAST_CALIBRATION
+    LAST_CALIBRATION = {}
     cpu_start = time.process_time()
     wall_start = time.perf_counter()
-    cpu_deadline = cpu_start + 0.88 * problem.cpu_limit_s
-    wall_deadline = wall_start + 0.82 * problem.time_limit_s
+    cpu_deadline = cpu_start + max(
+        0.0, 0.88 * problem.cpu_limit_s - 0.15
+    )
+    wall_deadline = wall_start + max(
+        0.0, 0.82 * problem.time_limit_s - 0.50
+    )
     options = EXPERIMENT_OPTIONS
     scenario_count = max(0, int(options.get("noise_scenarios", 0)))
     extra_sla_weight = float(options.get("sla_extra_weight", 0.0))
@@ -568,10 +936,14 @@ def solve(problem, evaluate, rng):
     evaluator_ils = bool(options.get("evaluator_ils", False))
     risk_sigma = max(0.0, float(options.get("risk_sigma", 0.0)))
     risk_kappa = float(options.get("risk_kappa", 1.0))
+    use_clh = bool(options.get("use_clh", False))
+    online_refit = bool(options.get("online_refit", False))
     lengths = _scenario_lengths(problem, scenario_count, rng)
     urgent = _urgent_tasks(problem)
     eligible_vms = [problem.eligible_vms(task) for task in range(problem.n)]
     evaluated = set()
+    online_records = []
+    capture_online_records = False
     best_actual_state = None
     best_actual_fitness = math.inf
     evaluate_calls = 0
@@ -630,6 +1002,15 @@ def solve(problem, evaluate, rng):
         for (state, _), result in zip(fresh, results):
             evaluated.add(state.key())
             evaluated_results.append((state, result))
+            if result.feasible and result.fitness is not None:
+                schedule = state.schedule()
+                if capture_online_records:
+                    online_records.append((
+                        schedule[0].copy(), schedule[1].copy(),
+                        float(result.fitness),
+                    ))
+                    if len(online_records) > 512:
+                        del online_records[:-512]
             if result.feasible and result.fitness is not None \
                     and result.fitness < best_actual_fitness:
                 improving_evaluations += 1
@@ -719,9 +1100,314 @@ def solve(problem, evaluate, rng):
         # Use the chosen rho's reordered seeds as diverse starting points.
         submit(seeds[:3])
 
+    calibration_training = []
+    calibration_validation = []
+    calibration_errors = np.zeros(problem.n, dtype=float)
+    initial_calibration_fit_cpu_s = 0.0
+    initial_calibration_iterations = 0
+    initial_training_count = 0
+    calibration_cpu_deadline = cpu_start + 0.25 * problem.cpu_limit_s
+    calibration_info = {
+        "enabled": use_clh,
+        "attempted": False,
+        "accepted": False,
+        "reason": "disabled" if not use_clh else "not_started",
+        "probe_FE": 0,
+        "probe_cpu_s": 0.0,
+        "fit_cpu_s": 0.0,
+        "probe_wall_s": 0.0,
+        "fit_wall_s": 0.0,
+        "fit_iterations": 0,
+        "beta": 0.0,
+        "validation_rmse_before": 0.0,
+        "validation_rmse_after": 0.0,
+        "refits": 0,
+        "refit_cpu_s": 0.0,
+    }
+
+    def install_calibrated_errors(errors):
+        nonlocal lengths, urgent, edd, seeds, initial_neighbors
+        nonlocal best_actual_state
+        base_estimates = np.asarray(problem.est_length, dtype=float)
+        fitted_lengths = base_estimates * (1.0 + np.asarray(errors, dtype=float))
+        scale = fitted_lengths / base_estimates
+        lengths = [fitted_lengths.tolist()] + [
+            (np.asarray(scenario, dtype=float) * scale).tolist()
+            for scenario in lengths[1:]
+        ]
+        urgent = _urgent_tasks(problem, lengths[0])
+        edd = make_state(edd.schedule())
+        seeds = [make_state(state.schedule()) for state in seeds]
+        initial_neighbors = [
+            make_state(state.schedule()) for state in initial_neighbors
+        ]
+        if use_mh:
+            edd = _mh_reordered_state(edd, rho_selected)
+            seeds = [_mh_reordered_state(state, rho_selected) for state in seeds]
+        if best_actual_state is not None:
+            best_actual_state = make_state(best_actual_state.schedule())
+
+    if use_clh:
+        calibration_info["attempted"] = True
+        plan = _calibration_plan(problem)
+        if plan is None:
+            if problem.family.casefold() in {"gocj", "sdsc"}:
+                calibration_info["reason"] = (
+                    "insufficient_cpu_budget" if problem.cpu_limit_s < 10.0
+                    else "insufficient_probe_budget"
+                )
+            else:
+                calibration_info["reason"] = "unvalidated_family"
+        else:
+            ratio, fit_iterations = plan
+            target_count = int(round(ratio * problem.n))
+            probe_count = min(target_count, int(0.30 * evaluate.budget))
+            if probe_count < target_count:
+                calibration_info["reason"] = "probe_cap_below_target"
+            elif probe_count > evaluate.remaining:
+                calibration_info["reason"] = "insufficient_FE"
+            elif not time_left():
+                calibration_info["reason"] = "runtime_guard"
+            else:
+                probe_start_cpu = time.process_time()
+                probe_start_wall = time.perf_counter()
+                probe_candidate_count = min(64, int(0.10 * probe_count))
+                probe_candidate_pool = {}
+                candidate_attempts = 0
+                while len(probe_candidate_pool) < probe_candidate_count \
+                        and candidate_attempts < max(
+                            100, 12 * probe_candidate_count
+                        ):
+                    candidate_attempts += 1
+                    move = random_neighbor(best_actual_state)
+                    if move is None:
+                        continue
+                    candidate = materialize(best_actual_state, move)
+                    if candidate is None or candidate.key() in evaluated:
+                        continue
+                    probe_candidate_pool[candidate.key()] = candidate
+                probe_candidate_states = sorted(
+                    probe_candidate_pool.values(),
+                    key=lambda state: state.objective,
+                )[:probe_candidate_count]
+                probe_candidate_schedules = [
+                    state.schedule() for state in probe_candidate_states
+                ]
+                probe_schedules = _calibration_probes(
+                    problem,
+                    probe_count - len(probe_candidate_schedules),
+                    rng,
+                    eligible_vms,
+                )
+                probe_batch_size = 64
+                probe_scores = []
+                model_lengths = np.asarray(problem.est_length, dtype=float)
+                for start in range(0, len(probe_schedules), probe_batch_size):
+                    assignments = np.asarray([
+                        schedule[0]
+                        for schedule in probe_schedules[
+                            start:start + probe_batch_size
+                        ]
+                    ], dtype=np.int64)
+                    priorities = np.asarray([
+                        schedule[1]
+                        for schedule in probe_schedules[
+                            start:start + probe_batch_size
+                        ]
+                    ], dtype=float)
+                    probe_scores.extend(_batch_model(
+                        problem, assignments, priorities, model_lengths
+                    ).tolist())
+                probe_order = sorted(
+                    range(len(probe_schedules)),
+                    key=lambda index: (probe_scores[index], index),
+                )
+                probe_schedules = [
+                    probe_schedules[index] for index in probe_order
+                ]
+                probe_schedules = (
+                    probe_candidate_schedules + probe_schedules
+                )
+                probe_records = []
+                probe_states = []
+                for start in range(0, len(probe_schedules), probe_batch_size):
+                    if not time_left():
+                        break
+                    probe_states = [
+                        make_state(schedule)
+                        for schedule in probe_schedules[
+                            start:start + probe_batch_size
+                        ]
+                    ]
+                    for state, result in submit_detailed(probe_states):
+                        if result.feasible and result.fitness is not None:
+                            schedule = state.schedule()
+                            probe_records.append((
+                                schedule[0], schedule[1], float(result.fitness)
+                            ))
+                del probe_schedules, probe_states
+                calibration_info["probe_FE"] = len(probe_records)
+                calibration_info["probe_wall_s"] = (
+                    time.perf_counter() - probe_start_wall
+                )
+                calibration_info["probe_cpu_s"] = (
+                    time.process_time() - probe_start_cpu
+                )
+                if len(probe_records) < max(12, int(0.85 * probe_count)):
+                    calibration_info["reason"] = "incomplete_probe_batch"
+                elif not time_left():
+                    calibration_info["reason"] = "runtime_guard"
+                else:
+                    probe_records.sort(
+                        key=lambda record: (
+                            tuple(record[0]), tuple(record[1])
+                        )
+                    )
+                    permutation = np.random.default_rng(
+                        problem.seed ^ 0xC1A8
+                    ).permutation(len(probe_records))
+                    validation_count = max(
+                        3, int(math.ceil(0.15 * len(probe_records)))
+                    )
+                    validation_indices = set(
+                        int(index) for index in permutation[:validation_count]
+                    )
+                    calibration_training = [
+                        record for index, record in enumerate(probe_records)
+                        if index not in validation_indices
+                    ]
+                    calibration_validation = [
+                        probe_records[int(index)]
+                        for index in permutation[:validation_count]
+                    ]
+                    fit_start_cpu = time.process_time()
+                    fit_start_wall = time.perf_counter()
+                    fitted_errors, fit_info = _fit_task_errors(
+                        problem, calibration_training,
+                        sigma_n=1e-3, prior_sigma=0.35,
+                        max_iter=fit_iterations,
+                        cpu_deadline=cpu_start + 0.22 * problem.cpu_limit_s,
+                    )
+                    calibrated_errors, validation_info = _calibration_validation(
+                        problem, calibration_validation, fitted_errors,
+                        cpu_deadline=calibration_cpu_deadline,
+                    )
+                    calibration_info.update(validation_info)
+                    calibration_info["fit_iterations"] = fit_info["iterations"]
+                    calibration_info["fit_cpu_s"] = (
+                        time.process_time() - fit_start_cpu
+                    )
+                    calibration_info["fit_wall_s"] = (
+                        time.perf_counter() - fit_start_wall
+                    )
+                    initial_calibration_fit_cpu_s = calibration_info[
+                        "fit_cpu_s"
+                    ]
+                    initial_calibration_iterations = fit_info["iterations"]
+                    initial_training_count = len(calibration_training)
+                    if validation_info["accepted"] and time_left():
+                        calibration_errors = calibrated_errors
+                        calibration_info["reason"] = "accepted"
+                        install_calibrated_errors(calibration_errors)
+                        calibration_info["error_estimates"] = (
+                            calibration_errors.tolist()
+                        )
+                        capture_online_records = online_refit
+                    else:
+                        calibration_info["reason"] = "validation_gate"
+
+    LAST_CALIBRATION = calibration_info
+
     seed_pool = [edd] + seeds + initial_neighbors
     best_surrogate = min(seed_pool, key=lambda state: state.objective).clone()
     current = best_surrogate.clone()
+    next_online_refit_fe = evaluate.used + 500
+
+    def try_online_refit():
+        nonlocal calibration_errors, calibration_training
+        nonlocal best_actual_state, best_surrogate
+        if not online_refit or not calibration_info["accepted"] \
+                or not calibration_validation or not time_left():
+            return False
+        remaining_fit_cpu = max(
+            0.0, 0.25 * problem.cpu_limit_s - calibration_info["fit_cpu_s"]
+        )
+        per_iteration_cpu = initial_calibration_fit_cpu_s / max(
+            1, initial_calibration_iterations
+        )
+        data_scale = len(calibration_training) / max(1, initial_training_count)
+        expected_refit_cpu = (
+            1.5 * per_iteration_cpu * data_scale
+            + 0.2 * initial_calibration_fit_cpu_s
+        )
+        if remaining_fit_cpu < max(0.1, expected_refit_cpu):
+            return False
+        new_records = online_records[-128:]
+        if not new_records:
+            return False
+        online_records.clear()
+        calibration_training.extend(new_records)
+        fit_start_cpu = time.process_time()
+        fit_start_wall = time.perf_counter()
+        online_fit_deadline = min(
+            cpu_deadline, fit_start_cpu + remaining_fit_cpu
+            - 0.2 * initial_calibration_fit_cpu_s
+        )
+        online_validation_deadline = min(
+            cpu_deadline, fit_start_cpu + remaining_fit_cpu
+        )
+        fitted_errors, fit_info = _fit_task_errors(
+            problem, calibration_training,
+            initial_errors=calibration_errors,
+            sigma_n=1e-3, prior_sigma=0.35, max_iter=1,
+            cpu_deadline=online_fit_deadline,
+        )
+        if fit_info["iterations"] == 0:
+            return False
+        if time.process_time() >= online_validation_deadline:
+            used_cpu = time.process_time() - fit_start_cpu
+            calibration_info["refit_cpu_s"] += used_cpu
+            calibration_info["fit_cpu_s"] += used_cpu
+            used_wall = time.perf_counter() - fit_start_wall
+            calibration_info["fit_wall_s"] += used_wall
+            return False
+        calibrated_errors, validation_info = _calibration_validation(
+            problem, calibration_validation, fitted_errors,
+            cpu_deadline=online_validation_deadline,
+            beta_values=(0.0, 0.5, 1.0),
+        )
+        used_cpu = time.process_time() - fit_start_cpu
+        used_wall = time.perf_counter() - fit_start_wall
+        calibration_info["refit_cpu_s"] += used_cpu
+        calibration_info["fit_wall_s"] += used_wall
+        calibration_info["refit_attempts"] = (
+            calibration_info.get("refit_attempts", 0) + 1
+        )
+        calibration_info["fit_cpu_s"] += used_cpu
+        if validation_info["accepted"] and validation_info[
+            "validation_rmse_after"
+        ] < calibration_info["validation_rmse_after"]:
+            calibration_errors = calibrated_errors
+            calibration_training = calibration_training.copy()
+            calibration_info["validation_rmse_after"] = validation_info[
+                "validation_rmse_after"
+            ]
+            calibration_info["beta"] = validation_info["beta"]
+            calibration_info["fit_iterations"] += fit_info["iterations"]
+            calibration_info["refits"] += 1
+            calibration_info["error_estimates"] = calibration_errors.tolist()
+            install_calibrated_errors(calibration_errors)
+            best_surrogate = make_state(best_surrogate.schedule())
+            return True
+        return False
+
+    def maybe_online_refit():
+        nonlocal next_online_refit_fe
+        if not online_refit or evaluate.used < next_online_refit_fe:
+            return False
+        while next_online_refit_fe <= evaluate.used:
+            next_online_refit_fe += 500
+        return try_online_refit()
 
     # Calibrate temperature from the schedule's own uphill-move scale rather
     # than an arbitrary fraction of total fitness.
@@ -744,7 +1430,12 @@ def solve(problem, evaluate, rng):
         if sampled_uphill else max(1e-5, abs(current.objective) * 0.002)
     temperature_end = max(1e-8, 0.02 * temperature_start)
     sa_start = time.process_time()
-    sa_deadline = sa_start + sa_fraction * max(0.0, cpu_deadline - sa_start)
+    remaining_cpu = max(0.0, cpu_deadline - sa_start)
+    sa_budget = sa_fraction * remaining_cpu
+    if calibration_info["accepted"]:
+        sa_budget = max(sa_budget, 0.35 * problem.cpu_limit_s)
+    sa_budget = min(remaining_cpu, sa_budget)
+    sa_deadline = sa_start + sa_budget
     sa_span = max(sa_deadline - sa_start, 1e-9)
     temperature = temperature_start
     sa_iterations = 0
@@ -785,10 +1476,30 @@ def solve(problem, evaluate, rng):
             stagnant = 0
 
     sa_elapsed = time.process_time() - sa_start
-    if evaluator_ils or (use_mh and sa_fraction <= 0.15):
+    if calibration_info["accepted"]:
+        post_sa_pool = []
+        for _ in range(64):
+            if not time_left():
+                break
+            move = random_neighbor(best_surrogate)
+            undo = _apply_move(best_surrogate, move)
+            if undo is not None:
+                post_sa_pool.append((best_surrogate.objective, move))
+                _undo_move(best_surrogate, undo)
+        post_sa_pool.sort(key=lambda row: row[0])
+        post_sa_candidates = [best_surrogate] + sa_snapshots
+        post_sa_candidates.extend(
+            state for _, move in post_sa_pool[:12]
+            if (state := materialize(best_surrogate, move)) is not None
+        )
+        submit_detailed(post_sa_candidates[:16])
+    elif evaluator_ils or (use_mh and sa_fraction <= 0.15):
         submit(sa_snapshots)
     else:
         submit([best_surrogate])
+
+    try_online_refit()
+    next_online_refit_fe = evaluate.used + 500
 
     # Spend the remaining budget exploring around the best actual schedule.
     batch_size = 8 if evaluate.budget <= 5000 else 16
@@ -950,6 +1661,9 @@ def solve(problem, evaluate, rng):
                             current_state = state.clone()
                             current_fitness = result.fitness
                 batches_without_best = 0
+            if maybe_online_refit():
+                current_state = best_actual_state.clone()
+                current_fitness = best_actual_fitness
         local_iterations += batch_number
     else:
         while evaluate.remaining > 0 and time_left():
@@ -981,6 +1695,7 @@ def solve(problem, evaluate, rng):
                 continue
             used = submit(candidates)
             local_iterations += len(pool)
+            maybe_online_refit()
             if used == 0 and evaluate.remaining > 0 and not time_left():
                 break
 
@@ -988,6 +1703,21 @@ def solve(problem, evaluate, rng):
     cpu_elapsed = time.process_time() - cpu_start
     wall_elapsed = time.perf_counter() - wall_start
     if best_actual_state is not None:
+        calibration_log = (
+            f"calibration_enabled={int(calibration_info['enabled'])}, "
+            f"calibration_attempted={int(calibration_info['attempted'])}, "
+            f"calibration_accepted={int(calibration_info['accepted'])}, "
+            f"calibration_reason={calibration_info['reason']}, "
+            f"calibration_probe_FE={calibration_info['probe_FE']}, "
+            f"calibration_probe_cpu_s={calibration_info['probe_cpu_s']:.3f}, "
+            f"calibration_fit_cpu_s={calibration_info['fit_cpu_s']:.3f}, "
+            f"calibration_probe_wall_s={calibration_info['probe_wall_s']:.3f}, "
+            f"calibration_fit_wall_s={calibration_info['fit_wall_s']:.3f}, "
+            f"calibration_fit_iterations={calibration_info['fit_iterations']}, "
+            f"calibration_beta={calibration_info['beta']:.2f}, "
+            f"calibration_refits={calibration_info['refits']}, "
+            f"calibration_refit_cpu_s={calibration_info['refit_cpu_s']:.3f}"
+        )
         print(
             f"[hybrid-sa-2opt] FE={evaluate.used}/{evaluate.budget}, "
             f"best_actual={best_actual_fitness:.8g}, SA_iterations={sa_iterations}, "
@@ -999,7 +1729,8 @@ def solve(problem, evaluate, rng):
             f"improving_FE_pct={100.0 * improving_evaluations / max(1, evaluate.used):.2f}, "
             f"rho={rho_selected:.2f}, "
             f"CPU={cpu_elapsed:.3f}s, wall={wall_elapsed:.3f}s, "
-            f"scenarios={len(lengths)}, extra_sla={extra_sla_weight:g}",
+            f"scenarios={len(lengths)}, extra_sla={extra_sla_weight:g}, "
+            f"{calibration_log}",
             file=sys.stderr,
         )
         return best_actual_state.schedule()

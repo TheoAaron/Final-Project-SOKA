@@ -17,6 +17,8 @@ from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parent
 KIT = ROOT / "Dataset" / "soka-kit"
 sys.path.insert(0, str(KIT))
@@ -98,6 +100,26 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
             "sa_fraction": 0.45, "evaluator_ils": False,
             "risk_sigma": 0.0, "risk_kappa": 1.0,
         },
+        "v2": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+        },
+        "clh": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+            "use_clh": True, "online_refit": False,
+        },
+        "clh-online": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+            "use_clh": True, "online_refit": True,
+        },
         "r2": {
             "noise_scenarios": 0, "sla_extra_weight": 0.0,
             "disable_two_opt": False, "use_moore_hodgson": True,
@@ -125,6 +147,23 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
     program.EXPERIMENT_OPTIONS = variants[variant]
     with redirect_stderr(logs):
         assign, prio = program.solve(problem, evaluator, random.Random(seed))
+    calibration = dict(program.LAST_CALIBRATION)
+    estimated_errors = calibration.pop("error_estimates", None)
+    if estimated_errors is not None:
+        true_errors = np.asarray(instance.true_lengths(), dtype=float) \
+            / np.asarray(problem.est_length, dtype=float) - 1.0
+        if np.std(estimated_errors) > 0.0 and np.std(true_errors) > 0.0:
+            calibration["error_correlation"] = float(
+                np.corrcoef(estimated_errors, true_errors)[0, 1]
+            )
+        else:
+            calibration["error_correlation"] = 0.0
+        calibration["error_rmse"] = float(np.sqrt(np.mean(
+            (np.asarray(estimated_errors) - true_errors) ** 2
+        )))
+    else:
+        calibration["error_correlation"] = None
+        calibration["error_rmse"] = None
     cpu_used = time.process_time() - cpu_start
     wall_used = time.perf_counter() - wall_start
     result = oracle.evaluate(assign, prio, count=False)
@@ -176,6 +215,17 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
         "improving_FE": numeric.get("improving_FE", 0),
         "improving_FE_pct": numeric.get("improving_FE_pct", 0.0),
         "rho": numeric.get("rho", 1.0),
+        "calibration": calibration,
+        "calibration_accepted": bool(calibration.get("accepted", False)),
+        "calibration_reason": calibration.get("reason", "not_reported"),
+        "calibration_probe_FE": calibration.get("probe_FE", 0),
+        "calibration_probe_cpu_s": calibration.get("probe_cpu_s", 0.0),
+        "calibration_fit_cpu_s": calibration.get("fit_cpu_s", 0.0),
+        "calibration_probe_wall_s": calibration.get("probe_wall_s", 0.0),
+        "calibration_fit_wall_s": calibration.get("fit_wall_s", 0.0),
+        "calibration_error_correlation": calibration.get("error_correlation"),
+        "calibration_error_rmse": calibration.get("error_rmse"),
+        "calibration_refits": calibration.get("refits", 0),
         "solver_stderr": log.strip(),
         "metrics": result.metrics,
         "components": components,
@@ -192,7 +242,7 @@ def main():
     parser.add_argument("--instances", nargs="+",
                         default=["P-G-N", "P-G-T", "P-R-N", "P-R-T", "P-S-N", "P-S-T"])
     parser.add_argument("--variant", choices=[
-        "baseline", "r1", "r2", "r4", "r5",
+        "baseline", "r1", "v2", "clh", "clh-online", "r2", "r4", "r5",
         "core", "p5", "p6", "p5-p6", "no2opt",
     ],
                         default="core")
@@ -212,7 +262,7 @@ def main():
         instance_public = json.loads(instance_path.read_text(encoding="utf-8"))
         task_count = len(instance_public["tasks"])
         instance_delay_s = (
-            0.016 if task_count >= 1000 else 0.013 if task_count >= 800
+            0.015 if task_count >= 1000 else 0.013 if task_count >= 800
             else 0.009 if task_count >= 600 else 0.0075 if task_count >= 500
             else 0.0045 if task_count >= 300 else delay_s
         ) if args.realistic_fe_delay else delay_s
@@ -267,6 +317,19 @@ def main():
               f"evaluator wall mean={statistics.mean(row['eval_wall_s'] for row in rows):.2f}s; "
               f"CPU outside evaluator mean="
               f"{statistics.mean(row['cpu_outside_eval_s'] for row in rows):.2f}s")
+        calibration_rows = [row["calibration"] for row in rows]
+        accepted = sum(bool(row.get("accepted")) for row in calibration_rows)
+        correlations = [
+            row["error_correlation"] for row in calibration_rows
+            if row.get("error_correlation") is not None
+        ]
+        print(
+            f"  calibration: accepted={accepted}/{len(rows)}, "
+            f"mean probes={statistics.mean(row.get('probe_FE', 0) for row in calibration_rows):.0f}, "
+            f"mean e-correlation="
+            f"{statistics.mean(correlations):.3f}" if correlations else
+            f"  calibration: accepted={accepted}/{len(rows)}, mean e-correlation=n/a"
+        )
         summary_rows.append({
             "instance": code,
             "fitness_median": statistics.median(fits),
@@ -281,6 +344,24 @@ def main():
             "SA_iter_s_mean": statistics.mean(row["SA_iter_s"] for row in rows),
             "improving_FE_mean": statistics.mean(row["improving_FE"] for row in rows),
             "improving_FE_pct_mean": statistics.mean(row["improving_FE_pct"] for row in rows),
+            "calibration_accepted_count": accepted,
+            "calibration_probe_FE_mean": statistics.mean(
+                row.get("probe_FE", 0) for row in calibration_rows
+            ),
+            "calibration_probe_cpu_mean_s": statistics.mean(
+                row.get("probe_cpu_s", 0.0) for row in calibration_rows
+            ),
+            "calibration_fit_cpu_mean_s": statistics.mean(
+                row.get("fit_cpu_s", 0.0) for row in calibration_rows
+            ),
+            "calibration_probe_wall_mean_s": statistics.mean(
+                row.get("probe_wall_s", 0.0) for row in calibration_rows
+            ),
+            "calibration_fit_wall_mean_s": statistics.mean(
+                row.get("fit_wall_s", 0.0) for row in calibration_rows
+            ),
+            "calibration_correlation_mean": statistics.mean(correlations)
+            if correlations else None,
             "eval_calls_mean": statistics.mean(row["eval_calls"] for row in rows),
             "eval_wall_s_mean": statistics.mean(row["eval_wall_s"] for row in rows),
             "cpu_outside_eval_s_mean": statistics.mean(
@@ -305,6 +386,11 @@ def main():
         "wall_used", "SA_iterations", "SA_proposals", "SA_iter_s", "local_samples",
         "eval_calls", "eval_wall_s", "eval_cpu_s", "cpu_outside_eval_s",
         "improving_FE", "improving_FE_pct", "rho", "fe_delay_s",
+        "calibration_accepted", "calibration_reason", "calibration_probe_FE",
+        "calibration_probe_cpu_s", "calibration_fit_cpu_s",
+        "calibration_probe_wall_s", "calibration_fit_wall_s",
+        "calibration_error_correlation", "calibration_error_rmse",
+        "calibration_refits",
     ]
     with (args.output_dir / f"{prefix}.csv").open("w", encoding="utf-8", newline="") as stream:
         import csv

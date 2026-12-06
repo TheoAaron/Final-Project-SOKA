@@ -329,3 +329,133 @@ These are heuristic results, not proofs of optimality. The kit lacks the
 handout's H-* graded instances, and the official submission protocol was not
 validated locally. No 90-point target or hidden-instance performance is
 promised.
+
+## Fase 8 - handout v3: calibrated task lengths
+
+The v3 experiment fits relative task-length errors `e_i` in
+`L_i = est_i * (1 + e_i)` from actual evaluator fitness on random mass
+reassignments. The implementation uses a vectorized fitness model and
+analytic Jacobian, damped Levenberg-Marquardt with a Gaussian `e_i ~
+N(0, 0.35^2)` prior, `sigma_n = 1e-3`, a 15% holdout, and validation-selected
+shrinkage. A fit is used only when holdout RMSE falls below 70% of the
+unmodified estimate's RMSE. The solver never opens local oracle files.
+
+Five-seed offline identification on the public instances supported these
+settings:
+
+| Instance | N/n | pfrac | LM iterations | Error correlation range | Maximum fit CPU / limit |
+|---|---:|---:|---:|---:|---:|
+| P-G-N | 2.0 | 0.6 | 10 | 0.99987–0.99996 | 4.42 / 25 s |
+| P-S-N | 1.5 | 0.6 | 12 | 0.94756–0.95748 | 5.17 / 25 s |
+| P-S-T | 1.5 | 0.6 | 12 | 0.93170–0.94311 | 1.30 / 15 s |
+| P-R-T | 1.5 | 0.6 | 12 | 0.96250–0.96512 | 3.64 / 25 s |
+
+These are correlations against the local oracle's true relative task lengths,
+for experiment analysis only. The P-R-N/Synthetic case did not become
+identifiable: its best tested result was about 0.64 (N/n=2, pfrac=0.9,
+sigma_n=0.003, eight iterations); Huber, single-core-only probes, and ridge
+initialization did not reach 0.85. It is therefore excluded from production
+calibration even though the holdout fitness test can pass. P-G-T also had weak
+task-level identification under its probe cap (about 0.61 in the best
+24-iteration single-seed test), so the production plan skips GoCJ instances
+below 500 tasks. This is deliberate: a better validation fitness alone does
+not prove that individual task lengths were recovered.
+
+The additional P-R-N saturated-probe test used 1,600 schedules that reassigned
+every task to a randomly selected slower eligible VM. The mean late-task
+fraction rose to 0.774 (standard deviation 0.0046), but the fitted task-error
+correlation was only 0.572 despite passing the fitness holdout. This improves
+on the earlier random P-R-N probe result (0.313 in the matched high-change
+configuration) but remains far below the 0.85 identification threshold.
+Saturation therefore does not justify enabling Synthetic calibration.
+
+The probe plan is family-gated to tested GoCJ and SDSC regimes, capped at 30%
+of FE, and only starts when its target sample count fits. Fitting/validation is
+capped at 25% of CPU. An accepted fit reserves at least 35% of CPU for SA;
+unsupported or rejected fits preserve the original R1 SA allocation. The
+existing 88% CPU/82% wall guards remain. To protect E, seed/MH/EDD-neighbor
+candidates are evaluated before probes; up to 10% of probe FE are then
+surrogate-ranked one-move candidates around the best actual incumbent, followed
+by globally surrogate-ranked mass reassignments. Probe plus fit FE/CPU/wall
+telemetry is recorded. Optional online refitting warm-starts after SA and after
+further 500-FE intervals, using the same holdout and accepting only a lower
+validation RMSE. In the 1,000-task/64-VM smoke regime with a 3 s CPU limit,
+calibration is skipped rather than spending 30% of FE without enough fitting
+time.
+
+The handout's prior information-perfect experiment (P-G-N Q 79.9 versus 95.5
+with actual lengths supplied) motivates learning task lengths instead of
+changing the search alone. Those figures are the handout's earlier offline
+result, not a new v3 measurement. The v3 five-seed downstream comparison,
+online-refit ablation, and final adoption decision are recorded below after
+the corresponding local runs; official judge latency and H-* runs are not
+available from this workspace.
+
+### C1 - CLH downstream five-seed gate
+
+The final five-seed `clh` run used the task-scaled FE delay and the corrected
+0.88 CPU / 0.82 wall guards. The early candidate block (one-move perturbations
+of the best actual incumbent) is included in the probe cap and submitted before
+mass reassignments. Overall Q=85.98, S=96.39, E=80.85, K=75.24, total=84.64,
+versus R1 total=83.95 and S=96.90. The +0.69 total gain misses the +1.0
+adoption threshold; the -0.52 stability change passes its -3.0 limit. The
+explicit Synthetic fallback check fails: P-R-N is -0.51 and P-R-T is -1.34
+total points versus R1, both beyond the permitted -0.5.
+
+| Instance | Q | S | E | K | Total | Mean FE | Mean CPU s | Max wall s | Calibration |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| P-G-N | 83.7 | 78.3 | 77.4 | 74.0 | 80.8 | 1,686 | 15.46 | 40.71 | accepted 5/5; 1,200 probes |
+| P-G-T | 83.3 | 100.0 | 77.3 | 70.0 | 82.1 | 1,024 | 8.39 | 24.21 | skipped by size gate |
+| P-R-N | 78.6 | 100.0 | 78.1 | 78.0 | 80.6 | 2,903 | 21.86 | 65.32 | unsupported-family fallback |
+| P-R-T | 85.0 | 100.0 | 80.9 | 71.8 | 83.9 | 1,691 | 15.53 | 40.61 | unsupported-family fallback |
+| P-S-N | 89.3 | 100.0 | 89.0 | 72.8 | 87.9 | 1,667 | 15.51 | 40.72 | accepted 5/5; 900 probes |
+| P-S-T | 96.0 | 100.0 | 82.3 | 84.9 | 92.7 | 1,048 | 8.29 | 24.21 | accepted 5/5; 450 probes |
+
+The one-seed P-S-T probe-order smoke test improved E from 65.3 to 87.1 when
+small incumbent neighbors were included early. In the full sweep P-S-T E is
+82.3, still below R1's 88.65, so the FE-order change mitigates but does not
+eliminate the early-efficiency cost. Every final-sweep run stayed below the
+0.88 CPU and 0.82 wall limits.
+
+Per-seed telemetry and actual local-oracle results are in
+`Output-v3/clh_seeds1-2-3-4-5_delaytaskscaled.json`. This is a local public
+instance experiment, not an official judge run. The online-refit variant is
+evaluated separately below; neither calibration variant becomes the default
+unless it passes both quality/stability and Synthetic fallback gates.
+
+### C2 - online refit and final adoption
+
+The five-seed `clh-online` run adds warm-started refits after SA and each
+additional 500 FE. It averages Q=86.77, S=94.16, E=81.01, K=74.49, and
+total=84.80. Against R1, total rises +0.85 (below +1.0) and stability falls
+2.74 points (within the -3.0 limit). The P-R-N/P-R-T fallback gate passes:
+their total changes are +0.12 and -0.20, respectively. Online refitting closes
+the fallback regression seen with CLH alone, but it does not meet the required
+overall improvement; therefore **R1 remains the default**.
+
+| Instance | Q | S | E | K | Total | Mean FE | Mean CPU s | Max wall s | Calibration |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| P-G-N | 84.3 | 81.4 | 76.6 | 72.3 | 81.0 | 1,654 | 15.77 | 40.76 | accepted 5/5; 1,200 probes |
+| P-G-T | 84.5 | 93.6 | 77.1 | 72.3 | 82.5 | 1,015 | 8.55 | 24.22 | skipped by size gate |
+| P-R-N | 80.4 | 99.6 | 78.9 | 74.8 | 81.2 | 2,887 | 21.48 | 65.30 | unsupported-family fallback |
+| P-R-T | 86.2 | 100.0 | 83.9 | 71.4 | 85.0 | 1,691 | 14.88 | 40.60 | unsupported-family fallback |
+| P-S-N | 89.8 | 90.4 | 87.1 | 71.8 | 86.7 | 1,686 | 16.02 | 40.73 | accepted 3/5; 900 probes |
+| P-S-T | 95.5 | 100.0 | 82.3 | 84.4 | 92.3 | 1,031 | 8.71 | 24.22 | accepted 5/5; 450 probes |
+
+Compared with CLH without refitting, online mode adds only +0.16 overall total
+and reduces overall S by 2.22 points; its main benefit for this gate is keeping
+the unsupported Synthetic cases near R1. The machine-readable comparison and
+per-seed results are `Output-v3/gating_comparison.json` and
+`Output-v3/clh-online_seeds1-2-3-4-5_delaytaskscaled.json`.
+
+### Final v3 validation and limits
+
+- `validate_calibration.py`: the vectorized model matched `ScheduleState`
+  within 2.3e-15, all 180 sampled incremental moves matched exactly and
+  preserved eligibility, and smooth-SLA gradient errors were below 9.5e-8.
+- `validate_scale.py`: the 1,000-task / 64-VM fallback was feasible, used 22
+  FE and 292 SA proposals, and stayed within 2.50/3.0 s CPU and 3.06/6.0 s
+  wall. Calibration safely skipped with `insufficient_cpu_budget`.
+- Saturated P-R-N probes were unable to meet the task-error correlation gate;
+  Synthetic stays disabled. The official judge Test run (C4) is unavailable
+  from this workspace, so judge-side latency and H-* quality remain unverified.

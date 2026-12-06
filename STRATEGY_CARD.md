@@ -16,6 +16,28 @@ actual evaluator fitness, then uses the best one to reorder seeds and generate
 repairs. The MH single-machine result is an approximation for a multi-core VM,
 not an optimality guarantee for the full scheduling problem.
 
+The v3 experiment adds an optional calibrated length heuristic (CLH). It uses
+actual fitness from a bounded set of probe schedules to fit task-level duration
+corrections, checks them on held-out probes, and enables the correction only for
+validated instance families. CLH remains experimental: the five-seed quality
+and fallback gates did not justify enabling it by default. The solver evaluates
+seed/MH candidates first, then reserves at most 30% of FE for probes;
+up to 10% of that probe block is surrogate-ranked one-move candidates around
+the incumbent to protect early efficiency checkpoints, and the remaining
+mass-reassignment probes are ranked before submission. The handout's
+information-perfect P-G-N experiment reported Q=79.9 using estimates and
+Q=95.5 with actual task lengths supplied. This one-seed offline result shows
+the potential impact of duration uncertainty, not a result or guarantee of
+task-level calibration.
+
+The fit minimizes normalized probe-fitness residuals with `sigma_n=1e-3` plus
+the Gaussian prior `sum(e_i^2 / 0.35^2)`, where
+`L_i=est_i*(1+e_i)`. A vectorized analytic Jacobian covers smooth cost,
+makespan, tardiness, and imbalance effects; the discrete late-task count is
+omitted from the derivative. Damped Levenberg-Marquardt, 15% held-out
+validation, and shrink selection prevent an unvalidated correction from
+replacing the estimate-only model.
+
 The SA initial temperature is measured from 300 sampled uphill changes:
 `T0 = median(uphill_delta) / 1.2`. Geometric cooling is based on elapsed CPU
 time over the SA phase, ending at `0.02*T0`; acceptance uses the same raw
@@ -47,8 +69,9 @@ Optional experiments in `run_all.py` include reducing SA to 12% of remaining
 CPU (`r2`), evaluator-guided Metropolis/ILS (`r4`), and the analytic risk
 objective (`r5`). The five-seed gate adopted R1 only: R2 gained just 0.47 total
 points over R1, and R4 scored 1.79 points lower; R5 was consequently skipped.
-Scenario noise (`p5`), extra SLA weight (`p6`), and the learned residual model
-are not enabled by default.
+Scenario noise (`p5`), extra SLA weight (`p6`), and the legacy five-feature
+residual regression are not enabled by default. CLH remains behind an explicit
+option unless its v3 score and stability gates pass.
 
 ## Constraints and objective
 - **RAM:** seed construction and relocation use `problem.eligible_vms(i)`;
@@ -75,10 +98,12 @@ subprocess/sandbox protocol on Windows.
 
 The algorithm is stochastic and heuristic; it has no global-optimum guarantee.
 Five-seed public-instance results improved from 79.35 to 83.95 total points
-and from 90.15 to 96.90 stability for R1 versus baseline. This is not a
-guarantee on hidden instances or the unavailable H-* graded set. The local
-runner uses the Oracle in-process and does not validate the official judge
-subprocess protocol on Windows.
+and from 90.15 to 96.90 stability for R1 versus baseline. CLH-only reached
+84.64 total (+0.69) but failed the +1.0 gate and Synthetic fallback gate;
+CLH-online reached 84.80 (+0.85), passed fallback, but still missed +1.0.
+R1 therefore remains default. These are not guarantees on hidden instances or
+the unavailable H-* graded set. The local runner uses the Oracle in-process
+and does not validate the official judge subprocess protocol on Windows.
 
 ## AI-use declaration
 Copilot assisted with reading the kit and handout, designing and implementing

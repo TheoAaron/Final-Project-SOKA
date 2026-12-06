@@ -1,0 +1,28 @@
+{
+  "tasks": 1000,
+  "vms": 64,
+  "feasible": true,
+  "FE": 22,
+  "SA_proposals": 292,
+  "CPU_s": 2.5,
+  "CPU_limit_s": 3.0,
+  "wall_s": 3.0568125,
+  "wall_limit_s": 6.0,
+  "calibration": {
+    "enabled": true,
+    "attempted": true,
+    "accepted": false,
+    "reason": "insufficient_cpu_budget",
+    "probe_FE": 0,
+    "probe_cpu_s": 0.0,
+    "fit_cpu_s": 0.0,
+    "probe_wall_s": 0.0,
+    "fit_wall_s": 0.0,
+    "fit_iterations": 0,
+    "beta": 0.0,
+    "validation_rmse_before": 0.0,
+    "validation_rmse_after": 0.0,
+    "refits": 0,
+    "refit_cpu_s": 0.0
+  }
+}
