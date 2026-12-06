@@ -70,7 +70,10 @@ class LocalEvaluator:
         return results
 
 
-def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: str = "core"):
+def run_one(
+    instance_path: Path, seed: int, fe_delay_s: float = 0.0,
+    variant: str = "core", perfect_information: bool = False,
+):
     instance = Instance.load(instance_path)
     public = json.loads(instance_path.read_text(encoding="utf-8"))
     budget = int(instance.limits["budget_fe"])
@@ -82,6 +85,8 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
         "seed": seed,
     }
     problem = Problem(init)
+    if perfect_information:
+        problem.est_length = np.asarray(instance.true_lengths(), dtype=float)
     oracle = Oracle(instance, use_true=True)
     evaluator = LocalEvaluator(oracle, budget, fe_delay_s)
     cpu_start = time.process_time()
@@ -120,6 +125,32 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
             "risk_sigma": 0.0, "risk_kappa": 1.0,
             "use_clh": True, "online_refit": True,
         },
+        "clh-lns": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+            "use_clh": True, "online_refit": False, "use_lns": True,
+        },
+        "clh-online-lns": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0,
+            "use_clh": True, "online_refit": True, "use_lns": True,
+        },
+        "lns-no2opt": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": True, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0, "use_lns": True,
+        },
+        "lns-2opt": {
+            "noise_scenarios": 0, "sla_extra_weight": 0.0,
+            "disable_two_opt": False, "use_moore_hodgson": True,
+            "sa_fraction": 0.45, "evaluator_ils": False,
+            "risk_sigma": 0.0, "risk_kappa": 1.0, "use_lns": True,
+        },
         "r2": {
             "noise_scenarios": 0, "sla_extra_weight": 0.0,
             "disable_two_opt": False, "use_moore_hodgson": True,
@@ -152,14 +183,20 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
     if estimated_errors is not None:
         true_errors = np.asarray(instance.true_lengths(), dtype=float) \
             / np.asarray(problem.est_length, dtype=float) - 1.0
-        if np.std(estimated_errors) > 0.0 and np.std(true_errors) > 0.0:
-            calibration["error_correlation"] = float(
-                np.corrcoef(estimated_errors, true_errors)[0, 1]
-            )
+        parameterized_count = calibration.get(
+            "parameterized_tasks", len(estimated_errors)
+        )
+        selected = np.argsort(problem.est_length)[-parameterized_count:]
+        estimated_selected = np.asarray(estimated_errors)[selected]
+        true_selected = true_errors[selected]
+        if np.std(estimated_selected) > 0.0 and np.std(true_selected) > 0.0:
+            calibration["error_correlation"] = float(np.corrcoef(
+                estimated_selected, true_selected
+            )[0, 1])
         else:
             calibration["error_correlation"] = 0.0
         calibration["error_rmse"] = float(np.sqrt(np.mean(
-            (np.asarray(estimated_errors) - true_errors) ** 2
+            (estimated_selected - true_selected) ** 2
         )))
     else:
         calibration["error_correlation"] = None
@@ -188,7 +225,7 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
         for key, value in re.findall(
             r"(SA_iterations|SA_proposals|SA_iter_s|local_samples|eval_calls|"
             r"eval_wall_s|eval_cpu_s|cpu_outside_eval_s|improving_FE|"
-            r"improving_FE_pct|rho)=([0-9.]+)",
+            r"improving_FE_pct|rho|lns_evaluated|lns_wins)=([0-9.]+)",
             log,
         )
     }
@@ -196,6 +233,7 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
         "instance": instance.id,
         "seed": seed,
         "variant": variant,
+        "perfect_information": perfect_information,
         "fitness": result.fitness,
         "q": q_score,
         "k": k_score,
@@ -215,10 +253,16 @@ def run_one(instance_path: Path, seed: int, fe_delay_s: float = 0.0, variant: st
         "improving_FE": numeric.get("improving_FE", 0),
         "improving_FE_pct": numeric.get("improving_FE_pct", 0.0),
         "rho": numeric.get("rho", 1.0),
+        "lns_evaluated": numeric.get("lns_evaluated", 0),
+        "lns_wins": numeric.get("lns_wins", 0),
         "calibration": calibration,
         "calibration_accepted": bool(calibration.get("accepted", False)),
         "calibration_reason": calibration.get("reason", "not_reported"),
         "calibration_probe_FE": calibration.get("probe_FE", 0),
+        "calibration_probe_target": calibration.get("probe_target", 0),
+        "calibration_parameterized_tasks": calibration.get(
+            "parameterized_tasks", 0
+        ),
         "calibration_probe_cpu_s": calibration.get("probe_cpu_s", 0.0),
         "calibration_fit_cpu_s": calibration.get("fit_cpu_s", 0.0),
         "calibration_probe_wall_s": calibration.get("probe_wall_s", 0.0),
@@ -242,7 +286,8 @@ def main():
     parser.add_argument("--instances", nargs="+",
                         default=["P-G-N", "P-G-T", "P-R-N", "P-R-T", "P-S-N", "P-S-T"])
     parser.add_argument("--variant", choices=[
-        "baseline", "r1", "v2", "clh", "clh-online", "r2", "r4", "r5",
+        "baseline", "r1", "v2", "clh", "clh-online", "clh-lns",
+        "clh-online-lns", "lns-no2opt", "lns-2opt", "r2", "r4", "r5",
         "core", "p5", "p6", "p5-p6", "no2opt",
     ],
                         default="core")
@@ -344,9 +389,19 @@ def main():
             "SA_iter_s_mean": statistics.mean(row["SA_iter_s"] for row in rows),
             "improving_FE_mean": statistics.mean(row["improving_FE"] for row in rows),
             "improving_FE_pct_mean": statistics.mean(row["improving_FE_pct"] for row in rows),
+            "lns_evaluated_mean": statistics.mean(
+                row["lns_evaluated"] for row in rows
+            ),
+            "lns_wins_mean": statistics.mean(row["lns_wins"] for row in rows),
             "calibration_accepted_count": accepted,
             "calibration_probe_FE_mean": statistics.mean(
                 row.get("probe_FE", 0) for row in calibration_rows
+            ),
+            "calibration_parameterized_tasks_mean": statistics.mean(
+                row.get("parameterized_tasks", 0) for row in calibration_rows
+            ),
+            "calibration_probe_target_mean": statistics.mean(
+                row.get("probe_target", 0) for row in calibration_rows
             ),
             "calibration_probe_cpu_mean_s": statistics.mean(
                 row.get("probe_cpu_s", 0.0) for row in calibration_rows

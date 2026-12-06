@@ -1,0 +1,25 @@
+[
+  {
+    "instance": "P-R-N",
+    "seed": 1,
+    "tasks": 800,
+    "probe_target": 1230,
+    "probes_evaluated": 1230,
+    "parameterized_tasks": 615,
+    "pfrac": 0.6,
+    "fit_iterations": 16,
+    "accepted": true,
+    "validation_rmse_before": 0.2012364764958417,
+    "validation_rmse_after": 0.025715455099946827,
+    "validation_residual_rmse": 0.025715455099946827,
+    "parameterized_error_correlation": 0.8644221245688767,
+    "parameterized_error_rmse": 0.19929231497081878,
+    "beta": 1.0,
+    "probe_cpu_s": 1.90625,
+    "probe_wall_s": 1.9157934,
+    "fit_cpu_s": 10.59375,
+    "fit_wall_s": 10.2813818,
+    "cpu_limit_s": 40.0,
+    "wall_limit_s": 80.0
+  }
+]

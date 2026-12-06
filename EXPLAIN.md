@@ -44,13 +44,13 @@
 11. **Runtime guards and return:** search stops at 88% CPU or 82% wall time.
     The returned schedule is the best feasible schedule observed through
     evaluator results (or the SDK's best schedule if a budget exception occurs).
-12. **Optional v3 calibrated length heuristic:** `_batch_model` predicts probe
-    fitness and its Jacobian in batches; `_fit_task_errors` fits per-task
-    duration corrections with Levenberg-Marquardt. Probe FE are capped, a
-    held-out validation gate can reject/shrink the fit, and only experimentally
-    validated instance families are eligible. `clh-online` optionally refits
-    from later FE in 500-FE intervals, subject to the same CPU and validation
-    guards.
+12. **Optional sparse calibrated length heuristic:** `_batch_model` predicts
+    probe fitness and its Jacobian in batches; `_fit_task_errors` fits relative
+    duration corrections for only the K longest estimated tasks. Probe FE and
+    wall time are capped, the fit is bounded by 16 LM iterations and a CPU
+    allowance, and held-out validation can reject or shrink the fit. There is
+    no instance-family allowlist. `clh-online` optionally refits from later FE
+    in 500-FE intervals, subject to the same runtime and validation guards.
 
 ## Parameter choices
 - The 300 uphill samples calibrate temperature to each instance's move scale;
@@ -68,10 +68,9 @@
   points. R5's analytic-risk variant was not run after R4 failed gating.
 - P5's fixed lognormal scenarios and P6's extra SLA weight remain disabled.
 - Five-feature residual regression was removed: it had weak, uncontrolled
-  ablation evidence and added ranking instability. CLH is separate and
-  experimental: CLH-only gained 0.69 total points but failed the +1.0 and
-  Synthetic fallback gates. CLH-online gained 0.85, passed the fallback gate,
-  but still missed +1.0. Neither replaces R1 as the default.
+  ablation evidence and added ranking instability. V4 sparse CLH gained 1.14
+  total points over R1, but stability fell by 10.79 points, beyond the allowed
+  3-point loss. CLH therefore remains experimental and does not replace R1.
 - `run_all.py` can use task-scaled emulated evaluator delay. This is not a
   measurement or guarantee of server-side latency.
 
@@ -83,12 +82,14 @@ fitness, it minimizes
 
 `sum_k ((F_actual[k] - F_model[k]) / sigma_n)^2 + sum_i (e_i / 0.35)^2`,
 
-with `sigma_n = 1e-3`. The Gaussian prior regularizes task effects that the
-scalar fitness observations cannot uniquely identify. Levenberg-Marquardt
-damping accepts or rejects each nonlinear update; a 15% held-out set selects
-the shrink factor and rejects the fit unless holdout RMSE is below 70% of the
-unmodified baseline. Unsupported or under-budget families fall back to the
-original estimates.
+with `sigma_n = 1.5e-3`. The parameter set contains
+`K=min(n, floor(N/2))` tasks, where N is limited by 25% of FE and 20% of the
+wall limit divided by estimated evaluator latency. The Gaussian prior
+regularizes task effects that scalar fitness observations cannot uniquely
+identify. Levenberg-Marquardt damping accepts or rejects each nonlinear update;
+a 15% held-out set selects the shrink factor and rejects the fit unless holdout
+RMSE is below 70% of the unmodified baseline. Insufficient FE, runtime, or a
+failed validation falls back to the original estimates.
 
 The vectorized model simulates fixed-priority queues by VM; a multi-core VM
 assigns each task to its earliest-free core. For task `i`, the Jacobian uses
@@ -117,17 +118,40 @@ dDI/dL_i = ([v is max-load VM] - [v is min-load VM])/(mips*pes*mean_B)
 
 Mass reassignment probes are informative because they vary task-to-VM load
 across many schedules, avoiding the nearly collinear observations produced by
-only one-move neighbors. To protect E, the solver evaluates its seed/EDD
-neighborhood/MH candidates first, then spends at most 10% of the probe FE on
-surrogate-ranked one-move neighbors of the current actual incumbent. The
-remaining mass-reassignment probes are surrogate-ranked before batch
-evaluation; their total, including the neighbors, stays within the 30% FE cap.
+only one-move neighbors. The solver evaluates its seed/EDD neighborhood/MH
+candidates first, then uses its probe block for mass-reassignment schedules
+ranked before batch evaluation. The probe block stays within the 25% FE cap.
 After a fit is accepted, calibrated states are rebuilt, SA retains at least
 35% of the CPU budget, and a small set of post-SA candidates is evaluated.
 If calibration is unsupported or rejected, the solver keeps the estimate-based
 R1 search and its existing SA allocation. Online mode may warm-start refits
 after SA and each additional 500 FE, and replaces the fit only when held-out
 validation improves.
+
+V4 uses a sparse parameter set: the `K=floor(N/2)` tasks with the largest
+estimated lengths are fitted; all other task corrections remain zero. `N` is
+limited by 25% of FE and a conservative wall-time estimate based on task count.
+Probe reassignment probability is higher for top-K tasks (0.6 GoCJ/Synthetic,
+0.3 SDSC) and 0.1 for other tasks. The LM normal-equation product is solved
+with diagonally preconditioned conjugate gradients, so it avoids materializing
+and factoring a dense K-by-K matrix. Fit attempts are capped at 16 iterations
+and the fit CPU allowance is bounded to 25% of the instance CPU limit.
+
+The optional LNS move destroys up to eight late/related tasks from one or two
+high-load VMs. It evaluates an EDD insertion on each eligible VM, chooses the
+task with the largest regret (next-best insertion cost minus best insertion
+cost), inserts it, and repeats; Moore-Hodgson repairs the affected VM queues.
+The LNS move is incremental across affected queues and uses the SA Metropolis
+acceptance rule. Its generation cap is divided between rare SA proposals and
+the evaluator-guided phase, reserving attempts for FE-based operator feedback.
+In that local phase, operator probabilities are updated from observed FE
+improvements with a 5% floor; this is evidence driven, not a guarantee of
+better search.
+
+The perfect-information board passes oracle durations to the lab copy of
+`Problem.est_length`; the production solver never reads oracle files. Its
+controlled operator comparison uses identical instance limits and seed,
+comparing R1+2-opt, no-2-opt, LNS without 2-opt, and LNS with 2-opt.
 
 The handout's information-perfect experiment on P-G-N reported Q=79.9 with
 estimates and Q=95.5 when actual lengths were supplied. This is a one-seed
@@ -136,10 +160,11 @@ solver and not evidence that CLH can recover every family.
 
 ## What is not proved locally
 The five-seed public-instance average was 83.95 total and 96.90 stability for
-R1, versus 79.35 and 90.15 for baseline. CLH-only averaged 84.64/96.39
-(total/stability); CLH-online averaged 84.80/94.16. The in-process runner uses
-the public `Problem` API and local Oracle; it can measure actual fitness, FE,
-checkpoints, and feasibility. It does not exercise the official sandbox
+R1, versus 79.35 and 90.15 for baseline. V4 sparse CLH averaged 85.09 total
+(+1.14 versus R1), but stability fell to 86.11 (-10.79), failing the maximum
+3-point stability-loss gate. R1 remains the default. The in-process runner
+uses the public `Problem` API and local Oracle; it can measure actual fitness,
+FE, checkpoints, and feasibility. It does not exercise the official sandbox
 protocol on this Windows host, and local public results do not establish
 hidden-instance performance or global optimality.
 
@@ -178,10 +203,11 @@ hidden-instance performance or global optimality.
 
 8. **What is the FE allocation by phase?**  
    One FE evaluates EDD first; up to four EDD neighbors and three alternative
-   seeds are screened next. For supported CLH families, calibration then uses
-   a family-specific probe target capped at 30% of total FE; up to 10% of that
-   block is small incumbent-neighbor candidates, with the rest spent on mass
-   reassignments. Every probe costs one FE, even if the fit is later rejected.
+   seeds are screened next. When calibration has enough FE and runtime budget,
+   it uses a probe target capped at 25% of total FE and 20% of the wall limit
+   divided by estimated evaluator latency. It fits the K longest estimated
+   tasks, with K=min(n,floor(N/2)); validation holds out 15% of probes. Every
+   probe costs one FE, even if the fit is later rejected.
    SA proposals use zero FE, and the local phase submits up to 8 schedules for
    tight budgets or 16 for normal budgets per batch, subject to remaining FE
    and runtime.
@@ -227,18 +253,18 @@ hidden-instance performance or global optimality.
     No. It is the best feasible schedule evaluated before the budget or time
     guard stops the heuristic. A better schedule may exist.
 
-17. **How does v3 calibration use evaluation budget safely?**
-    It evaluates a capped set of probe schedules, fits corrections without
-    further evaluator calls, and tests the fit on held-out probes. A rejected
-    or unsupported fit leaves the original estimate-based search in place.
-    Online refits are optional, occur only after additional FE have arrived,
-    and must improve the held-out validation score to replace the current fit.
+17. **How does v4 calibration use evaluation budget safely?**
+    It evaluates a probe set capped at 25% of FE and by an estimated wall-time
+    allowance, then fits only the K longest estimated tasks. The fit itself
+    uses no additional FE and is bounded by CPU time and 16 LM iterations.
+    Held-out validation can reject or shrink the result; otherwise the solver
+    falls back to original estimates.
 
 18. **Why use mass-reassignment probes?**
     They vary each task's VM and load context across many schedules, providing
     more independent information than repeatedly changing one neighbor of a
-    single schedule. A small, separately capped neighbor block also supplies
-    early candidate schedules for the efficiency checkpoints.
+    single schedule. Probe choices are biased toward the selected top-K tasks
+    while retaining a nonzero chance to perturb the rest.
 
 19. **Why use both a prior and held-out validation?**
     A scalar fitness observation does not uniquely determine every task's
@@ -247,10 +273,10 @@ hidden-instance performance or global optimality.
     and selects a shrink factor before the correction is used.
 
 20. **When is calibration disabled or rejected?**
-    It is skipped for unvalidated families, insufficient probe/CPU budget, or
-    runtime guards. It is rejected when the validation improvement is below
-    threshold or too few probes complete. In each case the solver keeps the
-    estimate-based R1 search rather than trusting an unsupported fit.
+    It is skipped for insufficient FE/CPU/wall budget or runtime guards. It is
+    rejected when the validation improvement is below threshold or too few
+    probes complete. In each case the solver keeps the estimate-based R1 search
+    rather than trusting an unsupported fit.
 
 21. **What does efficiency score E measure?**
     It averages actual schedule quality at the 10%, 25%, and 50% FE checkpoints.

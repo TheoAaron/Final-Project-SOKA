@@ -1,0 +1,23 @@
+[
+  {
+    "instance": "P-G-N",
+    "max_fitness_error": 2.220446049250313e-15,
+    "incremental_moves": 60,
+    "max_incremental_error": 0.0,
+    "smooth_sla_gradient_error": 9.43867329325325e-08
+  },
+  {
+    "instance": "P-R-N",
+    "max_fitness_error": 1.3322676295501878e-15,
+    "incremental_moves": 60,
+    "max_incremental_error": 0.0,
+    "smooth_sla_gradient_error": 1.5864034247272535e-08
+  },
+  {
+    "instance": "P-S-T",
+    "max_fitness_error": 8.881784197001252e-16,
+    "incremental_moves": 60,
+    "max_incremental_error": 0.0,
+    "smooth_sla_gradient_error": 2.961555646335476e-09
+  }
+]

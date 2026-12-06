@@ -1,0 +1,38 @@
+{
+  "sparse": [
+    {
+      "instance": "P-G-T",
+      "jacobian_shape": [
+        48,
+        24
+      ],
+      "fit_iterations": 3,
+      "nonzero_errors": 24
+    },
+    {
+      "instance": "P-R-N",
+      "jacobian_shape": [
+        48,
+        24
+      ],
+      "fit_iterations": 0,
+      "nonzero_errors": 0
+    }
+  ],
+  "lns": [
+    {
+      "instance": "P-G-T",
+      "destroyed": 8,
+      "affected_vms": 4,
+      "incremental_error": 0.0,
+      "undo_exact": true
+    },
+    {
+      "instance": "P-S-T",
+      "destroyed": 8,
+      "affected_vms": 3,
+      "incremental_error": 0.0,
+      "undo_exact": true
+    }
+  ]
+}

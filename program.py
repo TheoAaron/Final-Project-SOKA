@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 import heapq
+import bisect
+import random
 import statistics
 import sys
 import time
@@ -363,6 +365,8 @@ def _mh_reordered_state(state, rho):
 def _random_move_for_operator(
     problem, state, rng, urgent, eligible_vms, operator, rho=None,
 ):
+    if operator == "lns":
+        return _lns_move(problem, state, rng, eligible_vms, rho)
     if operator == "relocate":
         task = rng.choice(urgent) if problem.deadline is not None and rng.random() < 0.65 \
             else rng.randrange(problem.n)
@@ -419,6 +423,94 @@ def _random_move_for_operator(
         return ("adjacent", vm, rng.randrange(len(queue) - 1))
     source, target = rng.sample(range(len(queue)), 2)
     return ("or_opt", vm, source, target)
+
+
+def _lns_move(problem, state, rng, eligible_vms, rho=None):
+    active_vms = [
+        vm for vm, queue in enumerate(state.queues) if len(queue) >= 2
+    ]
+    if not active_vms:
+        return None
+    vm_loads = sorted(
+        active_vms, key=lambda vm: state.parts[0][vm][1], reverse=True
+    )
+    selected_vms = vm_loads[:min(2, len(vm_loads))]
+    destroy_pool = []
+    for vm in selected_vms:
+        late = list(state.parts[0][vm][6])
+        destroy_pool.extend(
+            late + [task for task in state.queues[vm] if task not in late]
+        )
+    destroy_pool = list(dict.fromkeys(destroy_pool))
+    destroy_count = min(
+        len(destroy_pool), max(3, min(8, int(0.03 * problem.n)))
+    )
+    if destroy_count < 2:
+        return None
+    destroyed = rng.sample(destroy_pool, destroy_count)
+    candidate = state.clone()
+    affected = set()
+    for task in destroyed:
+        vm = candidate.assign[task]
+        candidate.queues[vm].remove(task)
+        affected.add(vm)
+    candidate.recompute(affected)
+    pending = set(destroyed)
+    deadline = problem.deadline
+    while pending:
+        selected = None
+        selected_regret = -math.inf
+        for task in pending:
+            choices = []
+            for vm in eligible_vms[task]:
+                queue = candidate.queues[vm]
+                if deadline is None:
+                    position = len(queue)
+                else:
+                    position = bisect.bisect_right(
+                        [deadline[queued] for queued in queue],
+                        deadline[task],
+                    )
+                old_queue = queue.copy()
+                queue.insert(position, task)
+                objective = 0.0
+                for scenario_index, lengths in enumerate(candidate.lengths):
+                    updated_parts = candidate.parts[scenario_index].copy()
+                    updated_parts[vm] = candidate._vm_parts(
+                        vm, queue, lengths
+                    )
+                    fitness, sla = candidate._combine_scenario(updated_parts)
+                    objective += fitness + candidate.extra_sla_weight * sla
+                objective /= len(candidate.lengths)
+                choices.append((objective, vm, position))
+                candidate.queues[vm] = old_queue
+            if not choices:
+                continue
+            choices.sort(key=lambda choice: choice[0])
+            best = choices[0]
+            regret = choices[1][0] - best[0] if len(choices) > 1 else math.inf
+            if regret > selected_regret:
+                selected = (task, best[1], best[2])
+                selected_regret = regret
+        if selected is None:
+            return None
+        task, vm, position = selected
+        candidate.queues[vm].insert(position, task)
+        candidate.assign[task] = vm
+        affected.add(vm)
+        pending.remove(task)
+        candidate.recompute((vm,))
+    if rho is not None and deadline is not None:
+        for vm in affected:
+            candidate.queues[vm] = _moore_hodgson_order(
+                problem, candidate.queues[vm], vm, rho, candidate.lengths[0]
+            )
+        candidate.recompute(affected)
+    return (
+        "lns",
+        {vm: candidate.queues[vm].copy() for vm in affected},
+        {task: candidate.assign[task] for task in destroyed},
+    )
 
 
 def _random_move(
@@ -497,6 +589,12 @@ def _apply_move(state, move):
         _, first, pos_a, vm_a, second, pos_b, vm_b = move
         affected = (vm_a, vm_b)
         changed_tasks = {first: vm_a, second: vm_b}
+    elif kind == "lns":
+        _, queue_updates, assignment_updates = move
+        affected = tuple(queue_updates)
+        changed_tasks = {
+            task: state.assign[task] for task in assignment_updates
+        }
     else:
         affected = (move[1],)
         changed_tasks = {}
@@ -527,6 +625,12 @@ def _apply_move(state, move):
     elif kind == "mh_repair":
         _, vm, repaired_queue = move
         state.queues[vm] = repaired_queue.copy()
+    elif kind == "lns":
+        _, queue_updates, assignment_updates = move
+        for vm, queue in queue_updates.items():
+            state.queues[vm] = queue.copy()
+        for task, vm in assignment_updates.items():
+            state.assign[task] = vm
     else:
         _, vm, source, target = move
         task = state.queues[vm].pop(source)
@@ -561,7 +665,10 @@ def _scenario_lengths(problem, count, rng):
     return lengths
 
 
-def _batch_model(problem, assignments, priorities, lengths, with_jacobian=False):
+def _batch_model(
+    problem, assignments, priorities, lengths, with_jacobian=False,
+    jacobian_indices=None,
+):
     """Vectorized fitness and analytic length Jacobian for a batch of schedules."""
     assignments = np.asarray(assignments, dtype=np.int64)
     priorities = np.asarray(priorities, dtype=float)
@@ -764,21 +871,37 @@ def _batch_model(problem, assignments, priorities, lengths, with_jacobian=False)
             weights.get("lambda", 3.0) * (cost > cost_cap)[:, None]
             * selected_rates / selected_mips / cost_cap
         )
-    return fitness, jacobian * np.asarray(problem.est_length)[None, :]
+    jacobian *= np.asarray(problem.est_length)[None, :]
+    if jacobian_indices is not None:
+        jacobian = jacobian[:, np.asarray(jacobian_indices, dtype=np.int64)]
+    return fitness, jacobian
 
 
 def _fit_task_errors(
     problem, records, initial_errors=None, sigma_n=1e-3, prior_sigma=0.35,
-    max_iter=12, loss="linear", cpu_deadline=None,
+    max_iter=12, loss="linear", cpu_deadline=None, active_indices=None,
 ):
     """Fit relative task-length errors with damped Gauss-Newton/LM."""
     assignments = np.asarray([record[0] for record in records], dtype=np.int64)
     priorities = np.asarray([record[1] for record in records], dtype=float)
     actual = np.asarray([record[2] for record in records], dtype=float)
-    errors = np.zeros(problem.n, dtype=float) if initial_errors is None \
-        else np.asarray(initial_errors, dtype=float).copy()
-    errors = np.clip(errors, -0.8, 2.0)
-    damping = 1e-3
+    if active_indices is None:
+        active_indices = np.arange(problem.n, dtype=np.int64)
+        errors = np.zeros(problem.n, dtype=float) if initial_errors is None \
+            else np.asarray(initial_errors, dtype=float).copy()
+    else:
+        active_indices = np.asarray(active_indices, dtype=np.int64)
+        if initial_errors is None:
+            errors = np.zeros(len(active_indices), dtype=float)
+        else:
+            initial_errors = np.asarray(initial_errors, dtype=float)
+            errors = (
+                initial_errors[active_indices].copy()
+                if len(initial_errors) == problem.n
+                else initial_errors.copy()
+            )
+    errors = np.clip(errors, -0.7, 2.5)
+    damping = 1.0
     iterations = 0
 
     def objective(residual, candidate_errors):
@@ -797,9 +920,12 @@ def _fit_task_errors(
     for _ in range(max_iter):
         if cpu_deadline is not None and time.process_time() >= cpu_deadline:
             break
-        lengths = np.asarray(problem.est_length) * (1.0 + errors)
+        full_errors = np.zeros(problem.n, dtype=float)
+        full_errors[active_indices] = errors
+        lengths = np.asarray(problem.est_length) * (1.0 + full_errors)
         predicted, jacobian = _batch_model(
-            problem, assignments, priorities, lengths, with_jacobian=True
+            problem, assignments, priorities, lengths, with_jacobian=True,
+            jacobian_indices=active_indices,
         )
         residual = actual - predicted
         scaled = residual / sigma_n
@@ -811,40 +937,91 @@ def _fit_task_errors(
             weights = np.ones_like(scaled)
         weighted_jacobian = jacobian * (np.sqrt(weights) / sigma_n)[:, None]
         weighted_residual = scaled * np.sqrt(weights)
-        normal = weighted_jacobian.T @ weighted_jacobian
-        diagonal = np.diag(normal).copy()
-        normal.flat[::problem.n + 1] += 1.0 / (prior_sigma ** 2)
+        diagonal = np.einsum(
+            "ij,ij->j", weighted_jacobian, weighted_jacobian
+        )
+        prior_precision = 1.0 / (prior_sigma ** 2)
         rhs = weighted_jacobian.T @ weighted_residual \
-            - errors / (prior_sigma ** 2)
+            - errors * prior_precision
+        diagonal_damping = np.maximum(diagonal, 1e-8)
+        regularizer = prior_precision + damping * diagonal_damping
+
+        def normal_product(vector):
+            return weighted_jacobian.T @ (
+                weighted_jacobian @ vector
+            ) + regularizer * vector
+
+        step = np.zeros_like(errors)
+        residual_cg = rhs.copy()
+        preconditioned = residual_cg / np.maximum(
+            diagonal + regularizer, 1e-12
+        )
+        direction = preconditioned.copy()
+        residual_preconditioned = float(np.dot(
+            residual_cg, preconditioned
+        ))
+        target_norm = 1e-6 * max(1.0, float(np.linalg.norm(rhs)))
+        for _ in range(min(80, max(12, 2 * len(errors)))):
+            if cpu_deadline is not None \
+                    and time.process_time() >= cpu_deadline:
+                break
+            product = normal_product(direction)
+            denominator = float(np.dot(direction, product))
+            if denominator <= 1e-30:
+                break
+            alpha = residual_preconditioned / denominator
+            step += alpha * direction
+            residual_cg -= alpha * product
+            if np.linalg.norm(residual_cg) <= target_norm:
+                break
+            next_preconditioned = residual_cg / np.maximum(
+                diagonal + regularizer, 1e-12
+            )
+            next_residual_preconditioned = float(np.dot(
+                residual_cg, next_preconditioned
+            ))
+            direction = next_preconditioned + (
+                next_residual_preconditioned
+                / max(residual_preconditioned, 1e-30)
+            ) * direction
+            residual_preconditioned = next_residual_preconditioned
         old_loss = objective(residual, errors)
         accepted = False
+        relative_improvement = 0.0
         for _ in range(8):
-            step = np.linalg.solve(
-                normal + damping * np.diag(np.maximum(diagonal, 1e-8)), rhs
+            candidate = np.clip(errors + step, -0.7, 2.5)
+            candidate_full_errors = np.zeros(problem.n, dtype=float)
+            candidate_full_errors[active_indices] = candidate
+            candidate_lengths = np.asarray(problem.est_length) * (
+                1.0 + candidate_full_errors
             )
-            candidate = np.clip(errors + step, -0.8, 2.0)
-            candidate_lengths = np.asarray(problem.est_length) * (1.0 + candidate)
             candidate_fitness = _batch_model(
                 problem, assignments, priorities, candidate_lengths
             )
             new_loss = objective(actual - candidate_fitness, candidate)
             if new_loss < old_loss:
                 errors = candidate
-                damping = max(1e-8, damping / 3.0)
+                relative_improvement = (
+                    old_loss - new_loss
+                ) / max(abs(old_loss), 1e-12)
+                damping = max(1e-8, damping * 0.4)
                 accepted = True
                 iterations += 1
                 break
-            damping = min(1e8, damping * 10.0)
+            damping = min(1e8, damping * 5.0)
         if not accepted or np.linalg.norm(step) <= 1e-5 * (
             1.0 + np.linalg.norm(errors)
-        ):
+        ) or relative_improvement < 0.01:
             break
-    return errors, {"iterations": iterations, "damping": damping}
+    full_errors = np.zeros(problem.n, dtype=float)
+    full_errors[active_indices] = errors
+    return full_errors, {"iterations": iterations, "damping": damping}
 
 
 def _calibration_validation(
     problem, records, fitted_errors, cpu_deadline=None,
     beta_values=(0.0, 0.25, 0.5, 0.75, 1.0, 1.2, 1.5),
+    active_indices=None,
 ):
     assignments = np.asarray([record[0] for record in records], dtype=np.int64)
     priorities = np.asarray([record[1] for record in records], dtype=float)
@@ -852,12 +1029,23 @@ def _calibration_validation(
     estimates = np.asarray(problem.est_length, dtype=float)
     baseline = _batch_model(problem, assignments, priorities, estimates)
     baseline_rmse = float(np.sqrt(np.mean((actual - baseline) ** 2)))
-    center = float(np.mean(fitted_errors))
+    if active_indices is None:
+        active_indices = np.arange(problem.n, dtype=np.int64)
+    else:
+        active_indices = np.asarray(active_indices, dtype=np.int64)
+    center = float(np.mean(np.asarray(fitted_errors)[active_indices]))
     best_beta, best_rmse, best_errors = 0.0, baseline_rmse, np.zeros(problem.n)
     for beta in beta_values:
         if cpu_deadline is not None and time.process_time() >= cpu_deadline:
             break
-        errors = np.clip(center + beta * (fitted_errors - center), -0.8, 2.0)
+        errors = np.zeros(problem.n, dtype=float)
+        errors[active_indices] = np.clip(
+            center + beta * (
+                np.asarray(fitted_errors)[active_indices] - center
+            ),
+            -0.7,
+            2.5,
+        )
         lengths = estimates * (1.0 + errors)
         predicted = _batch_model(problem, assignments, priorities, lengths)
         rmse = float(np.sqrt(np.mean((actual - predicted) ** 2)))
@@ -878,32 +1066,49 @@ def _calibration_validation(
 
 
 def _calibration_plan(problem):
-    family = problem.family.casefold()
-    if family == "gocj" and problem.n >= 500 \
-            and problem.cpu_limit_s >= 10.0:
-        ratio = min(2.0, 0.30 * problem.budget / problem.n)
-        if ratio >= 1.5:
-            return ratio, 10
-    if family == "sdsc":
-        if problem.cpu_limit_s >= 10.0 \
-                and 0.30 * problem.budget >= 1.5 * problem.n:
-            return 1.5, 12
-    return None
+    if problem.cpu_limit_s < 10.0 or problem.time_limit_s < 10.0:
+        return None
+    if problem.n >= 1000:
+        latency_s = 0.015
+    elif problem.n >= 800:
+        latency_s = 0.013
+    elif problem.n >= 600:
+        latency_s = 0.009
+    elif problem.n >= 500:
+        latency_s = 0.0075
+    else:
+        latency_s = 0.0045
+    probe_count = min(
+        int(0.25 * problem.budget),
+        int(0.20 * problem.time_limit_s / latency_s),
+    )
+    if probe_count < 24:
+        return None
+    active_count = min(problem.n, probe_count // 2)
+    if active_count < 12:
+        return None
+    pfrac = 0.3 if problem.family.casefold() == "sdsc" else 0.6
+    return probe_count, active_count, pfrac, 16
 
 
-def _calibration_probes(problem, count, rng, eligible_vms, pfrac=0.6):
+def _calibration_probes(
+    problem, count, rng, eligible_vms, active_indices=None, pfrac=0.6,
+):
     base_assign, _ = _greedy_variant(problem, "long")
     priorities = list(problem.deadline) if problem.deadline is not None \
         else list(range(problem.n))
     schedules = []
     seen = set()
     attempts = 0
+    active_tasks = set(active_indices) if active_indices is not None else None
     while len(schedules) < count and attempts < max(100, count * 20):
         attempts += 1
         assignment = list(base_assign)
         changed = False
         for task, old_vm in enumerate(base_assign):
-            if rng.random() >= rng.uniform(0.3 * pfrac, pfrac):
+            probability = pfrac if active_tasks is None \
+                or task in active_tasks else 0.1
+            if rng.random() >= probability:
                 continue
             targets = [vm for vm in eligible_vms[task] if vm != old_vm]
             if targets:
@@ -932,6 +1137,7 @@ def solve(problem, evaluate, rng):
     extra_sla_weight = float(options.get("sla_extra_weight", 0.0))
     disable_two_opt = bool(options.get("disable_two_opt", False))
     use_mh = bool(options.get("use_moore_hodgson", False))
+    use_lns = bool(options.get("use_lns", False))
     sa_fraction = min(0.45, max(0.0, float(options.get("sa_fraction", 0.45))))
     evaluator_ils = bool(options.get("evaluator_ils", False))
     risk_sigma = max(0.0, float(options.get("risk_sigma", 0.0)))
@@ -1028,7 +1234,27 @@ def solve(problem, evaluate, rng):
             return None
         return candidate
 
+    lns_generation_attempts = 0
+    lns_generation_limit = max(8, int(0.01 * problem.n))
+    lns_sa_generation_limit = max(1, lns_generation_limit // 2)
+
+    def operator_move(state, operator):
+        nonlocal lns_generation_attempts
+        if operator == "lns":
+            if lns_generation_attempts >= lns_generation_limit:
+                return None
+            lns_generation_attempts += 1
+        return _random_move_for_operator(
+            problem, state, rng, urgent, eligible_vms, operator,
+            rho_selected if use_mh else None,
+        )
+
     def random_neighbor(state):
+        if use_lns and lns_generation_attempts < lns_sa_generation_limit \
+                and rng.random() < 0.001:
+            move = operator_move(state, "lns")
+            if move is not None:
+                return move
         if use_mh and rng.random() < 0.15:
             move = _random_move_for_operator(
                 problem, state, rng, urgent, eligible_vms,
@@ -1106,12 +1332,13 @@ def solve(problem, evaluate, rng):
     initial_calibration_fit_cpu_s = 0.0
     initial_calibration_iterations = 0
     initial_training_count = 0
-    calibration_cpu_deadline = cpu_start + 0.25 * problem.cpu_limit_s
     calibration_info = {
         "enabled": use_clh,
         "attempted": False,
         "accepted": False,
         "reason": "disabled" if not use_clh else "not_started",
+        "probe_target": 0,
+        "parameterized_tasks": 0,
         "probe_FE": 0,
         "probe_cpu_s": 0.0,
         "fit_cpu_s": 0.0,
@@ -1159,11 +1386,15 @@ def solve(problem, evaluate, rng):
             else:
                 calibration_info["reason"] = "unvalidated_family"
         else:
-            ratio, fit_iterations = plan
-            target_count = int(round(ratio * problem.n))
-            probe_count = min(target_count, int(0.30 * evaluate.budget))
-            if probe_count < target_count:
-                calibration_info["reason"] = "probe_cap_below_target"
+            target_count, active_count, pfrac, fit_iterations = plan
+            active_indices = np.argsort(
+                np.asarray(problem.est_length, dtype=float)
+            )[-active_count:]
+            calibration_info["probe_target"] = target_count
+            calibration_info["parameterized_tasks"] = active_count
+            probe_count = min(target_count, int(0.25 * evaluate.budget))
+            if probe_count < 24 or active_count > probe_count // 2:
+                calibration_info["reason"] = "insufficient_sparse_budget"
             elif probe_count > evaluate.remaining:
                 calibration_info["reason"] = "insufficient_FE"
             elif not time_left():
@@ -1171,6 +1402,7 @@ def solve(problem, evaluate, rng):
             else:
                 probe_start_cpu = time.process_time()
                 probe_start_wall = time.perf_counter()
+                probe_rng = random.Random(problem.seed ^ 0xC1A8)
                 probe_candidate_count = min(64, int(0.10 * probe_count))
                 probe_candidate_pool = {}
                 candidate_attempts = 0
@@ -1179,7 +1411,10 @@ def solve(problem, evaluate, rng):
                             100, 12 * probe_candidate_count
                         ):
                     candidate_attempts += 1
-                    move = random_neighbor(best_actual_state)
+                    move = _random_move(
+                        problem, best_actual_state, probe_rng, urgent,
+                        eligible_vms,
+                    )
                     if move is None:
                         continue
                     candidate = materialize(best_actual_state, move)
@@ -1196,8 +1431,10 @@ def solve(problem, evaluate, rng):
                 probe_schedules = _calibration_probes(
                     problem,
                     probe_count - len(probe_candidate_schedules),
-                    rng,
+                    probe_rng,
                     eligible_vms,
+                    active_indices=active_indices,
+                    pfrac=pfrac,
                 )
                 probe_batch_size = 64
                 probe_scores = []
@@ -1282,15 +1519,20 @@ def solve(problem, evaluate, rng):
                     ]
                     fit_start_cpu = time.process_time()
                     fit_start_wall = time.perf_counter()
+                    fit_cpu_deadline = min(
+                        cpu_deadline,
+                        fit_start_cpu + 0.25 * problem.cpu_limit_s,
+                    )
                     fitted_errors, fit_info = _fit_task_errors(
                         problem, calibration_training,
-                        sigma_n=1e-3, prior_sigma=0.35,
+                        sigma_n=1.5e-3, prior_sigma=0.35,
                         max_iter=fit_iterations,
-                        cpu_deadline=cpu_start + 0.22 * problem.cpu_limit_s,
+                        cpu_deadline=fit_cpu_deadline,
+                        active_indices=active_indices,
                     )
                     calibrated_errors, validation_info = _calibration_validation(
                         problem, calibration_validation, fitted_errors,
-                        cpu_deadline=calibration_cpu_deadline,
+                        cpu_deadline=fit_cpu_deadline,
                     )
                     calibration_info.update(validation_info)
                     calibration_info["fit_iterations"] = fit_info["iterations"]
@@ -1361,6 +1603,7 @@ def solve(problem, evaluate, rng):
             initial_errors=calibration_errors,
             sigma_n=1e-3, prior_sigma=0.35, max_iter=1,
             cpu_deadline=online_fit_deadline,
+            active_indices=active_indices,
         )
         if fit_info["iterations"] == 0:
             return False
@@ -1375,6 +1618,7 @@ def solve(problem, evaluate, rng):
             problem, calibration_validation, fitted_errors,
             cpu_deadline=online_validation_deadline,
             beta_values=(0.0, 0.5, 1.0),
+            active_indices=active_indices,
         )
         used_cpu = time.process_time() - fit_start_cpu
         used_wall = time.perf_counter() - fit_start_wall
@@ -1505,9 +1749,15 @@ def solve(problem, evaluate, rng):
     batch_size = 8 if evaluate.budget <= 5000 else 16
     pool_size = 200 if evaluate.budget <= 5000 else 120
     local_iterations = 0
-    operator_names = ["relocate", "swap", "reverse", "adjacent", "or_opt"]
+    operator_names = (
+        ["relocate", "swap", "adjacent", "or_opt"]
+        if disable_two_opt
+        else ["relocate", "swap", "reverse", "adjacent", "or_opt"]
+    )
     if use_mh:
         operator_names.append("mh_repair")
+    if use_lns:
+        operator_names.append("lns")
     operator_attempts = {name: 0 for name in operator_names}
     operator_wins = {name: 0 for name in operator_names}
 
@@ -1518,6 +1768,12 @@ def solve(problem, evaluate, rng):
             for name in operator_names
         }
         if not any(rates.values()):
+            if "lns" in operator_names:
+                ordinary = [name for name in operator_names if name != "lns"]
+                return {
+                    **{name: 0.95 / len(ordinary) for name in ordinary},
+                    "lns": 0.05,
+                }
             return {name: 1.0 / len(operator_names) for name in operator_names}
         floor = min(0.05, 1.0 / len(operator_names))
         excess = 1.0 - floor * len(operator_names)
@@ -1528,6 +1784,17 @@ def solve(problem, evaluate, rng):
         }
 
     def choose_operator(probabilities):
+        if "lns" in probabilities \
+                and lns_generation_attempts >= lns_generation_limit:
+            probabilities = {
+                name: probability for name, probability in probabilities.items()
+                if name != "lns"
+            }
+            total_probability = sum(probabilities.values())
+            probabilities = {
+                name: probability / total_probability
+                for name, probability in probabilities.items()
+            }
         draw = rng.random()
         cumulative = 0.0
         for name, probability in probabilities.items():
@@ -1554,10 +1821,7 @@ def solve(problem, evaluate, rng):
                 if not time_left():
                     break
                 operator = choose_operator(probabilities)
-                move = _random_move_for_operator(
-                    problem, current_state, rng, urgent, eligible_vms,
-                    operator, rho_selected if use_mh else None,
-                )
+                move = operator_move(current_state, operator)
                 undo = _apply_move(current_state, move)
                 if undo is None:
                     continue
@@ -1635,15 +1899,13 @@ def solve(problem, evaluate, rng):
                 for _ in range(3):
                     for _ in range(20):
                         operator = choose_operator(operator_probabilities())
-                        move = _random_move_for_operator(
-                            problem, kick, rng, urgent, eligible_vms, operator,
-                            rho_selected if use_mh else None,
-                        )
+                        move = operator_move(kick, operator)
                         if move is None:
                             continue
                         affected_vms = (
                             {move[2], move[4]} if move[0] == "relocate"
                             else {move[3], move[6]} if move[0] == "swap"
+                            else set(move[1]) if move[0] == "lns"
                             else {move[1]}
                         )
                         if affected_vms & used_vms:
@@ -1672,11 +1934,14 @@ def solve(problem, evaluate, rng):
             for _ in range(pool_size):
                 if not time_left():
                     break
-                move = random_neighbor(base)
+                operator = choose_operator(operator_probabilities()) \
+                    if use_lns else None
+                move = operator_move(base, operator) if use_lns \
+                    else random_neighbor(base)
                 undo = _apply_move(base, move)
                 if undo is None:
                     continue
-                pool.append((base.objective, move))
+                pool.append((base.objective, move, operator))
                 _undo_move(base, undo)
             if not pool:
                 break
@@ -1687,13 +1952,24 @@ def solve(problem, evaluate, rng):
             random_count = min(batch_size - len(chosen), len(exploration))
             if random_count:
                 chosen.extend(rng.sample(exploration, random_count))
-            candidates = [
-                state for _, move in chosen
-                if (state := materialize(base, move)) is not None
-            ]
+            candidates = []
+            candidate_operators = {}
+            for _, move, operator in chosen:
+                state = materialize(base, move)
+                if state is not None:
+                    candidates.append(state)
+                    candidate_operators[state.key()] = operator
             if not candidates:
                 continue
-            used = submit(candidates)
+            reference_fitness = best_actual_fitness
+            evaluated_batch = submit_detailed(candidates)
+            for state, result in evaluated_batch:
+                operator = candidate_operators[state.key()]
+                if use_lns and result.feasible and result.fitness is not None:
+                    operator_attempts[operator] += 1
+                    if result.fitness < reference_fitness:
+                        operator_wins[operator] += 1
+            used = len(evaluated_batch)
             local_iterations += len(pool)
             maybe_online_refit()
             if used == 0 and evaluate.remaining > 0 and not time_left():
@@ -1716,7 +1992,9 @@ def solve(problem, evaluate, rng):
             f"calibration_fit_iterations={calibration_info['fit_iterations']}, "
             f"calibration_beta={calibration_info['beta']:.2f}, "
             f"calibration_refits={calibration_info['refits']}, "
-            f"calibration_refit_cpu_s={calibration_info['refit_cpu_s']:.3f}"
+            f"calibration_refit_cpu_s={calibration_info['refit_cpu_s']:.3f}, "
+            f"lns_evaluated={operator_attempts.get('lns', 0)}, "
+            f"lns_wins={operator_wins.get('lns', 0)}"
         )
         print(
             f"[hybrid-sa-2opt] FE={evaluate.used}/{evaluate.budget}, "

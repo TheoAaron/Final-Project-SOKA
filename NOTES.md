@@ -459,3 +459,93 @@ per-seed results are `Output-v3/gating_comparison.json` and
 - Saturated P-R-N probes were unable to meet the task-error correlation gate;
   Synthetic stays disabled. The official judge Test run (C4) is unavailable
   from this workspace, so judge-side latency and H-* quality remain unverified.
+
+## Fase 9 - handout v4: sparse Calibrate-Search-Verify and LNS
+
+V4 replaces the former whole-task calibration gates with sparse top-K
+identification: `N=min(0.25*budget_FE, 0.20*wall_limit/estimated_FE_latency)`,
+`K=floor(N/2)` capped at the task count, and only the K longest estimated
+tasks receive fitted errors. Probe mutations select top-K tasks with
+probability 0.6 for GoCJ/Synthetic or 0.3 for SDSC, versus 0.1 for other tasks.
+The model retains the v3 analytic schedule fitness/Jacobian, `sigma_n=1.5e-3`,
+prior sigma 0.35, 15% holdout, [−0.7, 2.5] projection, shrink search, and the
+70% validation-RMSE acceptance gate. The sparse LM normal product is solved
+with diagonally preconditioned conjugate gradients; it avoids factoring a
+dense K-by-K matrix. Fit attempts stop at 16 iterations, 1% relative loss
+improvement, or a 25%-of-CPU fit allowance. All other tasks retain `e_i=0`.
+Probe and fitting FE/CPU/wall costs are separately recorded in the runner.
+
+The optional LNS move destroys up to eight late/related tasks from one or two
+high-load VMs. It reinserts the task with largest regret-2 across eligible-VM
+EDD insertion options and applies Moore-Hodgson to affected queues. LNS is
+available in SA and evaluator-guided search; half of its bounded generation
+budget is reserved for evaluator-guided candidates so SA cannot consume the
+entire allowance before operator feedback is measured. The local phase adapts
+operator probabilities to observed FE improvements with a 5% floor.
+
+### C1 - five-seed sparse CLH gate
+
+The final `clh` sweep used seeds 1-5 and task-scaled emulated FE delay. Sparse
+calibration was accepted in 3/5 P-G-N runs and 5/5 runs for each other public
+instance:
+
+| Instance | Accepted | Mean probe FE | Mean task-error correlation |
+|---|---:|---:|---:|
+| P-G-N | 3/5 | 1,111 | 0.998 |
+| P-G-T | 5/5 | 375 | 0.875 |
+| P-R-N | 5/5 | 1,230 | 0.748 |
+| P-R-T | 5/5 | 625 | 0.990 |
+| P-S-N | 5/5 | 1,111 | 0.945 |
+| P-S-T | 5/5 | 375 | 0.957 |
+
+The run averaged Q=88.92, S=86.11, E=78.54, K=75.65, total=85.09. Relative
+to the saved R1 five-seed result, total improved by 1.14 points, but stability
+fell by 10.79 points against the allowed maximum loss of 3.0. The worst
+per-instance total change was -1.46 on P-R-N, narrowly inside its -1.5 limit;
+the stability gate still fails decisively. Therefore `use_clh=False` remains
+the default. The largest stability loss was on P-G-N (-49.64), demonstrating
+that good task-error correlation alone does not ensure stable end-to-end
+schedule quality. Per-instance results and telemetry are in
+`Output-v4/clh_seeds1-2-3-4-5_delaytaskscaled.json` and
+`Output-v4/gating_comparison.json`.
+
+### C2 - controlled LNS and 2-opt board
+
+The post-fix, one-seed perfect-information board used identical instance
+limits and compared R1+2-opt, LNS without 2-opt, and LNS with 2-opt:
+
+| Instance | R1 + 2-opt Q | LNS, no 2-opt Q | LNS + 2-opt Q |
+|---|---:|---:|---:|
+| P-G-N | 95.53 | 94.73 | 92.94 |
+| P-G-T | 96.19 | 97.97 | 95.97 |
+| P-R-N | 95.26 | 94.91 | 95.92 |
+| P-R-T | 91.67 | 92.67 | 96.18 |
+| P-S-N | 94.05 | 93.60 | 93.15 |
+| P-S-T | 97.01 | 95.34 | 97.66 |
+
+LNS without 2-opt matched or beat R1 on 2/6 instances, below the 4/6
+replacement gate. It also missed both handout score thresholds (P-G-N Q>=95
+and P-S-N Q>=94.3). LNS with 2-opt improved on R1 in 3/6 instances and had a
+mean delta of only +0.35, below the 4/6 adoption threshold. Some one-seed
+variants evaluated zero LNS candidates despite the reserved budget, so this
+board is limited evidence rather than a multi-seed LNS quality result. Keep
+2-opt and leave LNS optional; neither the no-2-opt replacement nor routine
+LNS adoption is justified. The data and computed gates are in
+`Output-v4/perfect_board.json` and `Output-v4/perfect_board_analysis.json`.
+
+### C3 - final validation and limits
+
+- `validate_v4.py`: sparse Jacobian shape/slice checks passed; LNS destroyed
+  eight tasks, preserved RAM eligibility, matched incremental fitness exactly,
+  and undo restored the original state.
+- `validate_calibration.py`: maximum fitness comparison error was
+  2.22e-15; 60 incremental moves per instance matched full recomputation
+  exactly; smooth SLA gradient error was at most 9.44e-8.
+- `validate_scale.py`: the 1,000-task/64-VM case returned a feasible schedule
+  in 2.50/3.0 CPU seconds and 3.55/6.0 wall seconds. Calibration correctly
+  skipped with `insufficient_cpu_budget` and used no probes.
+- Python compilation and `git diff --check` passed.
+
+The official server Test run remains unavailable here. `run_all.py` uses the
+local Oracle in-process and emulates FE latency; this does not verify the
+official judge IPC/sandbox protocol or hidden-instance performance.
